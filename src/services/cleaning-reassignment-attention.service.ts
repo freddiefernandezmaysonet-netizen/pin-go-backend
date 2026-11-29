@@ -140,6 +140,7 @@ export async function closeAcceptedCleaningAttention(
     severity: "INFO", workflowState: "RESOLVED", visibility: "HOST", responsibleActor: "PIN_GO",
     actionRequired: false, canAutoResolve: true, autoResolveStatus: "SUCCEEDED",
     sourceType: "ENGINE_EVENT", actionTarget: "CLEANING", resolvedAt: input.occurredAt,
+    resolutionSummary: "The assigned cleaner accepted this offer.",
     resolutionCode: "CLEANER_CONFIRMED_AVAILABILITY", resolutionType: "AUTOMATIC", resolvedBy: "CLEANER",
     transitionCode: "CLEANING_CONFIRMATION_CONFIRMED", transitionSummary: "The assigned cleaner accepted the offer.",
     transitionedBy: "CLEANER", occurredAt: input.occurredAt, lastSignalAt: input.occurredAt,
