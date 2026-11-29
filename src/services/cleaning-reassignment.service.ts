@@ -2,7 +2,7 @@ import { cleaningPinAIRecoveryAllowed } from "./cleaning-pin-ai-activation.servi
 import { randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { planCleanerAccessWindow } from "./cleaner-access-window.policy.js";
-import { recordCleaningBackupExhaustion, resolveWithdrawnCleaningOfferAttention } from "./cleaning-reassignment-attention.service.js";
+import { closeAcceptedCleaningAttention, recordCleaningBackupExhaustion, resolveWithdrawnCleaningOfferAttention } from "./cleaning-reassignment-attention.service.js";
 import { assessLatestCleaningIssue } from "./cleaning-issue-assessment.service.js";
 import { resolveDeferredCleaningOfferAttention } from "./cleaning-offer-hours.service.js";
 
@@ -150,7 +150,11 @@ export async function acceptCleaningOffer(db: PrismaClient, scope: Scope, now = 
     // Serialize acceptance for the same cleaner across different properties.
     await tx.$queryRaw`SELECT "id" FROM "StaffMember" WHERE "id" = ${scope.staffMemberId} FOR UPDATE`;
     const ctx = await context(tx, scope);
-    if (ctx.offer.status === "CONFIRMED") return { replayed: true };
+    const acceptedAttention = { ...attentionContext(ctx, now), confirmationId: ctx.offer.id };
+    if (ctx.offer.status === "CONFIRMED") {
+      await closeAcceptedCleaningAttention(tx, acceptedAttention);
+      return { replayed: true };
+    }
     if (ctx.offer.status !== "PENDING") throw new CleaningReassignmentError("CLEANING_OFFER_NOT_ACTIONABLE");
     const sent = await tx.messageLog.findFirst({ where: { reservationId: ctx.reservation.id, propertyId: ctx.offer.propertyId, channel: "sms", provider: "twilio", status: "SENT", body: { contains: ctx.offer.token } }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
     if (sent && now.getTime() >= sent.createdAt.getTime() + 120 * 60000) throw new CleaningReassignmentError("CLEANING_OFFER_RESPONSE_EXPIRED");
@@ -166,6 +170,7 @@ export async function acceptCleaningOffer(db: PrismaClient, scope: Scope, now = 
     await tx.cleaningConfirmation.update({ where: { id: ctx.offer.id }, data: { status: "CONFIRMED", updatedAt: now } });
     await resolveDeferredCleaningOfferAttention(tx, ctx.offer.id, now);
     await tx.cleaningWork.create({ data: { reservationId: ctx.reservation.id, propertyId: ctx.offer.propertyId, staffMemberId: scope.staffMemberId, confirmationId: ctx.offer.id, scheduledStartAt: recoveryHandoff ? bounds.earliestActualStart : bounds.startsAt, durationCommitmentMinutes: assignment.cleaningDurationCommitmentMinutes!, startConfirmationGraceMinutes: assignment.cleaningStartConfirmationGraceMinutes, followupGraceMinutes: assignment.cleaningFollowupGraceMinutes } });
+    await closeAcceptedCleaningAttention(tx, acceptedAttention);
     await resolveWithdrawnCleaningOfferAttention(tx, { ...attentionContext(ctx, now), replacementAccepted: true });
     return { replayed: false };
   });
