@@ -15,6 +15,13 @@ export async function persistCleaningAuditAttention(db: PrismaClient, items: Ups
     for (const item of items) {
       if (item.operationalKey.startsWith("CLEANING_CONFIRMATION:")) {
         await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", item.operationalKey);
+        if (item.issueCode === "CLEANING_CONFIRMATION_PENDING") {
+          const offer = await tx.cleaningConfirmation.findUnique({
+            where: { id: item.operationalKey.slice("CLEANING_CONFIRMATION:".length) },
+            select: { status: true },
+          });
+          if (offer?.status === "CONFIRMED") continue;
+        }
         const existing = await tx.operationalIssue.findUnique({
           where: { operationalKey: item.operationalKey }, select: { issueCode: true },
         });
@@ -114,4 +121,27 @@ export async function resolveWithdrawnCleaningOfferAttention(
       transitionedBy: "PIN_GO", occurredAt: input.occurredAt, lastSignalAt: input.occurredAt,
     });
   }
+}
+
+export async function closeAcceptedCleaningAttention(
+  tx: Prisma.TransactionClient, input: Turnover & { occurredAt: Date },
+) {
+  const operationalKey = `CLEANING_CONFIRMATION:${input.confirmationId}`;
+  await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", operationalKey);
+  const pending = await tx.operationalIssue.findFirst({ where: {
+    operationalKey, reservationId: input.reservationId, propertyId: input.propertyId,
+    organizationId: input.organizationId, issueCode: "CLEANING_CONFIRMATION_PENDING", workflowState: "WAITING",
+  }, select: { id: true } });
+  if (!pending) return;
+  await upsertOperationalIssue(tx, {
+    operationalKey, issueCode: "CLEANING_CONFIRMATION_CONFIRMED", engine: "Cleaning",
+    title: "Cleaner confirmed the turnover", issue: "The assigned cleaner confirmed availability.",
+    organizationId: input.organizationId, propertyId: input.propertyId, reservationId: input.reservationId,
+    severity: "INFO", workflowState: "RESOLVED", visibility: "HOST", responsibleActor: "PIN_GO",
+    actionRequired: false, canAutoResolve: true, autoResolveStatus: "SUCCEEDED",
+    sourceType: "ENGINE_EVENT", actionTarget: "CLEANING", resolvedAt: input.occurredAt,
+    resolutionCode: "CLEANER_CONFIRMED_AVAILABILITY", resolutionType: "AUTOMATIC", resolvedBy: "CLEANER",
+    transitionCode: "CLEANING_CONFIRMATION_CONFIRMED", transitionSummary: "The assigned cleaner accepted the offer.",
+    transitionedBy: "CLEANER", occurredAt: input.occurredAt, lastSignalAt: input.occurredAt,
+  });
 }
