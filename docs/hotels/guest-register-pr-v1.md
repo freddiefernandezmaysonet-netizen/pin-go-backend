@@ -4,7 +4,7 @@
 
 **Producto:** Pin&Go.
 
-**Estado:** diseño documental y base de política pura para revisión; integración operativa pendiente.
+**Estado de esta etapa:** diseño documental y base de política pura para revisión. La implementación posterior de persistencia, formulario y consulta está descrita en [Registro de huéspedes — integración](guest-register-integration-2026-11-30.md). El resto de este documento conserva el alcance y las pendientes identificadas al preparar el contrato, no el estado de la integración posterior.
 
 ## 1. Decisión y alcance de esta entrega
 

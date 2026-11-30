@@ -95,6 +95,8 @@ model DashboardUser {
   hotelSetupsCreated             HotelSetup[] @relation("HotelSetupCreatedBy")
   hotelSetupsUpdated             HotelSetup[] @relation("HotelSetupUpdatedBy")
   hotelSetupActivities           HotelSetupActivity[]
+  hotelGuestStaysCreated         HotelGuestStay[] @relation("HotelGuestStayCreator")
+  hotelGuestStayActivities       HotelGuestStayActivity[]
   propertyReviewResponses         PropertyReviewResponse[]         @relation("PropertyReviewResponseAuthor")
   propertyReviewResponseRevisions PropertyReviewResponseRevision[] @relation("PropertyReviewResponseRevisionAuthor")
   propertyReviewModerationEvents  PropertyReviewModerationEvent[]  @relation("PropertyReviewModerationActor")
@@ -283,6 +285,7 @@ model HotelSetup {
   commercialOffers HotelCommercialOffer[]
   billingContract HotelBillingContract?
   commercialCommands HotelCommercialCommand[]
+  guestStays         HotelGuestStay[]
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt])
@@ -336,6 +339,77 @@ model HotelSetupActivity {
   actor      DashboardUser @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
 
   @@unique([hotelSetupId, version])
+}
+
+// Documentary associations do not provision inventory or alter operational reservations.
+// Room identity is captured as values because preparation rooms are replaceable drafts.
+model HotelGuestStay {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  hotelSetupId       String
+  propertyId         String
+  reservationId      String   @unique
+  roomKey            String   @db.Uuid
+  roomLabel          String   @db.VarChar(40)
+  hotelName          String   @db.VarChar(120)
+  timezone           String   @db.VarChar(100)
+  jurisdictionCode   String   @db.VarChar(16)
+  templateVersion    String   @db.VarChar(64)
+  isEnabled          Boolean  @default(true)
+  configVersion      Int      @default(1)
+  documentVersion    Int      @default(0)
+  requestId          String   @db.VarChar(128)
+  requestFingerprint String   @db.VarChar(64)
+  createdByUserId    String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  hotelSetup HotelSetup    @relation(fields: [organizationId, hotelSetupId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "HotelGuestStay_hotel_scope_fkey")
+  property   Property      @relation(fields: [organizationId, propertyId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "HotelGuestStay_property_scope_fkey")
+  reservation Reservation  @relation(fields: [propertyId, reservationId], references: [propertyId, id], onDelete: Restrict, onUpdate: Restrict, map: "HotelGuestStay_reservation_scope_fkey")
+  createdBy  DashboardUser @relation("HotelGuestStayCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revisions  HotelGuestRegisterRevision[]
+  activity   HotelGuestStayActivity[]
+
+  @@unique([organizationId, hotelSetupId, id], map: "HotelGuestStay_hotel_scope_key")
+  @@unique([organizationId, hotelSetupId, reservationId, id], map: "HotelGuestStay_record_scope_key")
+  @@unique([propertyId, reservationId], map: "HotelGuestStay_reservation_scope_key")
+  @@unique([hotelSetupId, requestId])
+  @@index([organizationId, hotelSetupId, createdAt, id], map: "HotelGuestStay_list_idx")
+}
+
+model HotelGuestRegisterRevision {
+  id                  String   @id @default(cuid())
+  stayId              String
+  organizationId      String
+  hotelSetupId        String
+  reservationId       String
+  version             Int
+  requestId           String   @db.VarChar(128)
+  requestFingerprint  String   @db.VarChar(64)
+  snapshotFingerprint String   @db.VarChar(64)
+  snapshot            Json
+  createdAt           DateTime @default(now())
+
+  stay HotelGuestStay @relation(fields: [organizationId, hotelSetupId, reservationId, stayId], references: [organizationId, hotelSetupId, reservationId, id], onDelete: Restrict, onUpdate: Restrict, map: "HotelGuestRegisterRevision_stay_scope_fkey")
+
+  @@unique([stayId, version])
+  @@unique([stayId, requestId])
+  @@index([organizationId, hotelSetupId, reservationId])
+}
+
+model HotelGuestStayActivity {
+  id          String   @id @default(cuid())
+  stayId      String
+  version     Int
+  action      String   @db.VarChar(32)
+  actorUserId String
+  createdAt   DateTime @default(now())
+
+  stay  HotelGuestStay @relation(fields: [stayId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor DashboardUser @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([stayId, version])
 }
 
 enum HotelCommercialOfferStatus {
@@ -613,6 +687,7 @@ model Property {
   seasons                    PropertySeason[]
   holidayPricings            PropertyHolidayPricing[]
   reservations               Reservation[]
+  hotelGuestStays             HotelGuestStay[]
   blockedDates               PropertyBlockedDate[]
   cancellationPolicies       PropertyCancellationPolicy[]
   guestAgreements            PropertyGuestAgreement[]
@@ -629,6 +704,7 @@ model Property {
   @@index([organizationId])
   @@index([organizationId, status])
   @@unique([organizationId, slug])
+  @@unique([organizationId, id], map: "Property_organizationId_id_key")
 }
 
 model CleaningRecoveryPolicy {
@@ -1376,10 +1452,12 @@ model Reservation {
   pinAIActionProposals     PinAIActionProposal[]
   damageCase               DamageCase?
   guestStayLink            GuestStayLink?
+  hotelGuestStay           HotelGuestStay?
   guestAppActivations     GuestAppActivationChallenge[]
   mobileAccessCredentials  MobileAccessCredential[]
 
   @@unique([propertyId, externalProvider, externalId])
+  @@unique([propertyId, id], map: "Reservation_propertyId_id_key")
   @@index([propertyId, checkIn, checkOut])
   @@index([cancellationPolicyId])
   @@index([status, cancelledAt])

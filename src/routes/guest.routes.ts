@@ -1,5 +1,6 @@
 import { isChannexGuestRegistrationExempt } from "../services/guest-registration-channel.policy";
 import { buildGuestAppRouter, renderGuestAppEntry } from "./guest-app.routes";
+import { buildGuestHotelRegisterRouter, renderHotelGuestRegisterEntry } from "./guest-hotel-register.routes.js";
 import {
   Router,
   type Request,
@@ -413,6 +414,7 @@ function autoRefreshScript(enabled: boolean) {
 ===================== */
 export function buildGuestRouter(prisma: PrismaClient) {
   const router = Router();
+  router.use(buildGuestHotelRegisterRouter(prisma));
   router.use(buildGuestAppRouter(prisma));
 
   // ✅ Canonical: /guest/:token
@@ -438,6 +440,7 @@ export function buildGuestRouter(prisma: PrismaClient) {
         },
         include: {
           property: true,
+          hotelGuestStay: { select: { id: true, isEnabled: true, jurisdictionCode: true } },
           accessGrants: {
             where: { type: AccessGrantType.GUEST },
             orderBy: { startsAt: "asc" },
@@ -595,6 +598,9 @@ export function buildGuestRouter(prisma: PrismaClient) {
             <p class="sub">Hola <b>${escapeHtml(reservation.guestName ?? "Guest")}</b></p>
             ${bodyHtml}
             ${reservation.status === "ACTIVE" && now < checkOut
+              ? renderHotelGuestRegisterEntry(token, reservation.preferredLanguage, reservation.hotelGuestStay)
+              : ""}
+            ${reservation.status === "ACTIVE" && now < checkOut
               ? renderGuestAppEntry(token, reservation.preferredLanguage)
               : ""}
             ${autoRefreshScript(shouldAutoRefresh)}
@@ -662,6 +668,7 @@ export function buildGuestRouter(prisma: PrismaClient) {
             },
             include: {
               property: true,
+              hotelGuestStay: { select: { id: true, isEnabled: true, jurisdictionCode: true } },
             },
           });
 
@@ -692,6 +699,9 @@ export function buildGuestRouter(prisma: PrismaClient) {
         );
 
         const isSpanish = language === "es";
+        const hotelRegisterEntry = renderHotelGuestRegisterEntry(
+          token, reservation.preferredLanguage, reservation.hotelGuestStay, "verify"
+        );
 
         const reservationReference =
           reservation.reservationNumber ??
@@ -1083,6 +1093,7 @@ export function buildGuestRouter(prisma: PrismaClient) {
                     }
                   </p>
 
+                  ${hotelRegisterEntry}
                   ${renderGuestAppEntry(token, reservation.preferredLanguage)}
                   <p>
                     <a class="link" href="/guest/${encodeURIComponent(
@@ -1323,6 +1334,7 @@ ${renderCancellationRefundRules(
                   }
                 </div>
 
+                ${hotelRegisterEntry}
                 <form
                   method="POST"
                   action="/guest/verify/${encodeURIComponent(
