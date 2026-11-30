@@ -124,7 +124,7 @@ export async function resolveWithdrawnCleaningOfferAttention(
 }
 
 export async function closeAcceptedCleaningAttention(
-  tx: Prisma.TransactionClient, input: Turnover & { occurredAt: Date },
+  tx: Prisma.TransactionClient, input: Turnover & { confirmationId: string; occurredAt: Date },
 ) {
   const operationalKey = `CLEANING_CONFIRMATION:${input.confirmationId}`;
   await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", operationalKey);
