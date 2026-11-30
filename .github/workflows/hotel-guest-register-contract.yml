@@ -1,0 +1,32 @@
+name: Hotel Guest Register Contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hotel-guest-register-contract.yml'
+      - 'src/services/hotel-guest-register.policy*'
+      - 'docs/hotels/guest-register-pr-v1.md'
+      - 'tsconfig.hotel-guest-register.json'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the documentary contract without database or provider credentials
+        run: node --import tsx --test src/services/hotel-guest-register.policy.test.ts
+      - name: Verify strict documentary types
+        run: ./node_modules/.bin/tsc -p tsconfig.hotel-guest-register.json
