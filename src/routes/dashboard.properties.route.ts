@@ -47,6 +47,7 @@ import { resolveOrganizationGuestReplyTo } from "../services/organization-guest-
 import { createChannexAriOutboxEvent } from "../pms/outbound/channex-ari-outbox.service";
 import { buildFullSyncRange } from "../pms/outbound/channex-ari-lifecycle.policy";
 import { assertDirectBookingPayoutReady } from "../services/stripe-connect.service";
+import { findBlockedDateReservationConflict } from "../services/blocked-date-reservation-conflict";
 
 export function isValidPropertyTime(value: string): boolean {
   return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -4282,6 +4283,7 @@ dashboardPropertiesRouter.post(
         where: { id, organizationId: orgId, status: "ACTIVE" },
         select: {
           id: true,
+          timezone: true,
           distributionEnabled: true,
           distributionStatus: true,
         },
@@ -4291,19 +4293,14 @@ dashboardPropertiesRouter.post(
         return res.status(404).json({ ok: false, error: "Property not found" });
       }
 
-      const reservationConflict = await prisma.reservation.findFirst({
-        where: {
-          propertyId: property.id,
-          status: ReservationStatus.ACTIVE,
-          checkIn: { lt: end },
-          checkOut: { gt: start },
-        },
-        select: {
-          id: true,
-          checkIn: true,
-          checkOut: true,
-          guestName: true,
-        },
+      const reservationConflict = await findBlockedDateReservationConflict(prisma, {
+        propertyId: property.id,
+        timezone: property.timezone || "America/Puerto_Rico",
+        start,
+        end,
+        dateOnly:
+          startDate === start.toISOString().slice(0, 10) &&
+          endDate === end.toISOString().slice(0, 10),
       });
 
       if (reservationConflict) {
