@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.hotel-setups.json",
+  "compilerOptions": { "allowSyntheticDefaultImports": true },
+  "include": ["./*.ts", "../../tests/hotel-sandbox-certification.test.ts"]
+}

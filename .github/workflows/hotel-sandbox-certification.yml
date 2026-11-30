@@ -1,0 +1,38 @@
+name: Hotel Sandbox Certification Harness
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hotel-sandbox-certification.yml'
+      - 'scripts/hotel-sandbox-certification/**'
+      - 'tests/hotel-sandbox-certification.test.ts'
+      - 'docs/hotels/sandbox-certification*'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://synthetic:local@127.0.0.1:5432/pingo_hotel_sandbox_certification
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked development dependencies without lifecycle scripts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - name: Generate Prisma types without a database connection
+        run: ./node_modules/.bin/prisma generate
+      - name: Check certification harness types
+        run: node node_modules/typescript/bin/tsc -p scripts/hotel-sandbox-certification/tsconfig.json
+      - name: Verify isolation and receiver guards without Stripe or database access
+        run: node --import tsx --test tests/hotel-sandbox-certification.test.ts
