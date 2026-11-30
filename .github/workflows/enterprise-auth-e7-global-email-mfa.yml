@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/enterprise-auth-e7-global-email-mfa.yml"
+      - "scripts/verify-managed-hotel-pr-scope.mjs"
+      - "scripts/verify-managed-hotel-pr-scope.test.mjs"
       - "src/auth/mfa-global-runtime.ts"
       - "src/auth/mfa-login.routes.ts"
       - "src/auth/mobile-trusted-device.ts"
@@ -95,8 +97,13 @@ jobs:
             exit 0
           fi
           git fetch --no-tags origin main:refs/remotes/origin/main
+          if [ "${GITHUB_HEAD_REF:-}" = "feat/managed-hotel-setup-foundation" ]; then
+            node --test scripts/verify-managed-hotel-pr-scope.test.mjs
+            node scripts/verify-managed-hotel-pr-scope.mjs
+          else
           test -z "$(git diff --name-only origin/main...HEAD -- prisma/migrations)"
           test -z "$(git diff --name-only origin/main...HEAD -- src/lib/auth.ts src/server.ts src/controllers/password.controller.ts)"
+          fi
           if test -n "$(git diff --name-only origin/main...HEAD -- src/middleware/requireAuth.ts)"; then
             if grep -q 'guardAuthenticatedSession' src/middleware/requireAuth.ts; then
               grep -q 'WOULD_DENY' src/middleware/requireAuth.ts

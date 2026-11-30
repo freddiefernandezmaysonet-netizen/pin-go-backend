@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:hotel-setups": "node --import tsx --test src/services/hotel-setup.policy.test.ts src/routes/admin.hotel-setups.routes.test.ts src/routes/hotel-owner-access.routes.test.ts",
+    "typecheck:hotel-setups": "tsc -p tsconfig.hotel-setups.json",
     "dev": "tsx watch src/server.ts",
     "worker": "tsx src/workers/worker.ts",
     "worker:reservation": "tsx src/workers/reservation.worker.ts",

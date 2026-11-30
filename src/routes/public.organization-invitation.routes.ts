@@ -45,6 +45,11 @@ function sendInvitationError(
   }
 
   if (error instanceof OrganizationInvitationError) {
+    if (error.code === "ORGANIZATION_INVITATION_RETRY_REQUIRED") {
+      res.status(503).json({ ok: false, error: error.code });
+      return;
+    }
+
     if (error.code === "ORGANIZATION_INVITATION_PASSWORD_WEAK") {
       const details = Array.isArray(error.context.errors)
         ? error.context.errors

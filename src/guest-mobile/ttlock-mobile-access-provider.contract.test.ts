@@ -6,11 +6,13 @@ const source = await fs.readFile(new URL("./ttlock-mobile-access-provider.ts", i
 const routes = await fs.readFile(new URL("../routes/guest-mobile-identity.routes.ts", import.meta.url), "utf8");
 const worker = await fs.readFile(new URL("../workers/reservation.worker.ts", import.meta.url), "utf8");
 
-test("TTLock send uses organization owner token and disables remote unlock", () => {
+test("TTLock send uses organization owner token and disables remote unlock and automatic account creation", () => {
   assert.match(source, /getOrgTtlockAccessToken\(this\.prisma, this\.organizationId\)/);
   assert.match(source, /\/v3\/key\/send/);
   assert.match(source, /remoteEnable: 2/);
-  assert.match(source, /createUser: 0/);
+  // TTLock's documented enum is 1=yes, 2=no (default), not a boolean 1/0.
+  // https://euopen.ttlock.com/doc/api/v3/key/send
+  assert.match(source, /createUser: 2/);
 });
 
 test("key detail uses recipient token, not owner token", () => {
