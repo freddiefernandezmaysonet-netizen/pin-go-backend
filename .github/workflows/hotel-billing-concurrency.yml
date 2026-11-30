@@ -1,0 +1,58 @@
+name: Hotel Billing Webhook Concurrency
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hotel-billing-concurrency.yml'
+      - 'tsconfig.hotel-billing-concurrency.json'
+      - 'tests/hotel-billing-concurrency.database.test.ts'
+      - 'src/services/hotel-commercial*.ts'
+      - 'src/services/stripe-financial-event-ledger.service.ts'
+      - 'prisma/**'
+      - 'prisma.config.ts'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_hotel_setup_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_hotel_setup_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_setup_test
+      HOTEL_COMMERCIAL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_setup_test
+      CI: 'true'
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Initialize the disposable PostgreSQL schema
+        run: |
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+          ./node_modules/.bin/prisma migrate deploy --schema ./prisma
+      - name: Verify focused concurrency types
+        run: ./node_modules/.bin/tsc -p tsconfig.hotel-billing-concurrency.json
+      - name: Verify concurrent settlement and stale-observation safety
+        run: node --import tsx --test --test-concurrency=1 tests/hotel-billing-concurrency.database.test.ts

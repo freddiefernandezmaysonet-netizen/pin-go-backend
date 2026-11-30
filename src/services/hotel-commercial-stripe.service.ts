@@ -24,6 +24,26 @@ export type HotelCommercialStripeDependencies = {
 type Contract = Prisma.HotelBillingContractGetPayload<{ include: { acceptedOffer: true } }>;
 const LIVE_ATTEMPT_STATES = ["CREATING", "OPEN", "REQUIRES_RECONCILIATION"] as const;
 
+function billingProjectionOf(contract: HotelBillingContract) {
+  return {
+    status: contract.status, stripeStatus: contract.stripeStatus,
+    stripeSubscriptionItemId: contract.stripeSubscriptionItemId,
+    currentPeriodStart: contract.currentPeriodStart, currentPeriodEnd: contract.currentPeriodEnd,
+    cancelAtPeriodEnd: contract.cancelAtPeriodEnd, canceledAt: contract.canceledAt,
+    lastInvoiceId: contract.lastInvoiceId, lastInvoiceStatus: contract.lastInvoiceStatus,
+  };
+}
+function sameBillingBindings(current: Contract, observed: Contract) {
+  return current.id === observed.id && current.organizationId === observed.organizationId &&
+    current.hotelSetupId === observed.hotelSetupId && current.acceptedOfferId === observed.acceptedOfferId &&
+    current.stripeCustomerId === observed.stripeCustomerId && current.stripeSubscriptionId === observed.stripeSubscriptionId &&
+    current.livemode === observed.livemode && current.reviewReason === observed.reviewReason &&
+    current.acceptedOffer.id === observed.acceptedOffer.id && current.acceptedOffer.version === observed.acceptedOffer.version &&
+    current.acceptedOffer.snapshotHash === observed.acceptedOffer.snapshotHash && current.acceptedOffer.status === observed.acceptedOffer.status &&
+    current.acceptedOffer.acceptedByUserId === observed.acceptedOffer.acceptedByUserId &&
+    current.acceptedOffer.acceptedAt?.getTime() === observed.acceptedOffer.acceptedAt?.getTime();
+}
+
 async function clientOf(deps: HotelCommercialStripeDependencies): Promise<HotelCommercialStripeClient> {
   return deps.stripe ?? (await import("../billing/stripe.js")).default;
 }
@@ -213,10 +233,14 @@ async function saveSession(db: PrismaClient, contract: Contract, attempt: HotelC
     if (current.stripeCheckoutSessionId && current.stripeCheckoutSessionId !== session.id) hotelBillingError("HOTEL_BILLING_STRIPE_EVIDENCE_MISMATCH");
     if (current.status === "COMPLETED" && status !== "COMPLETED") return { status: "COMPLETED", subscriptionId: currentContract.stripeSubscriptionId };
     if (current.status === "EXPIRED" && status === "OPEN") return { status: "EXPIRED", subscriptionId: null };
-    await tx.hotelCheckoutAttempt.update({ where: { id: attempt.id }, data: {
-      stripeCheckoutSessionId: session.id, status, checkoutUrl: status === "OPEN" ? session.url : null,
-      expiresAt: new Date(session.expires_at * 1000), lastErrorCode: null,
-    } });
+    const checkoutUrl = status === "OPEN" ? session.url : null;
+    const expiresAt = new Date(session.expires_at * 1000);
+    if (current.stripeCheckoutSessionId !== session.id || current.status !== status ||
+      current.checkoutUrl !== checkoutUrl || current.expiresAt?.getTime() !== expiresAt.getTime() || current.lastErrorCode !== null) {
+      await tx.hotelCheckoutAttempt.update({ where: { id: attempt.id }, data: {
+        stripeCheckoutSessionId: session.id, status, checkoutUrl, expiresAt, lastErrorCode: null,
+      } });
+    }
     if (subscriptionId && currentContract.stripeSubscriptionId && currentContract.stripeSubscriptionId !== subscriptionId) hotelBillingError("HOTEL_BILLING_STRIPE_EVIDENCE_MISMATCH");
     if (subscriptionId && !currentContract.stripeSubscriptionId) {
       const bound = await tx.hotelBillingContract.updateMany({ where: { id: contract.id,
@@ -358,19 +382,35 @@ async function reconcileContract(db: PrismaClient, contractId: string, deps: Hot
       const invoiceId = stripeObjectId(sub.latest_invoice);
       if (invoiceId) invoice = await stripe.invoices.retrieve(invoiceId, { expand: ["payment_intent"] });
       if (invoice) assertHotelInvoiceEvidence(invoice, sub, contract.acceptedOffer);
-      const now = (deps.now ?? (() => new Date()))();
       const state = contract.reviewReason ? "REQUIRES_REVIEW" :
         ["canceled", "incomplete_expired"].includes(sub.status) ? "CANCELED" :
         ["past_due", "unpaid", "paused"].includes(sub.status) ? "PAST_DUE" :
         sub.status === "active" && found.session.payment_status === "paid" && hotelInvoicePaymentConfirmed(invoice) ? "ACTIVE" : "AWAITING_PAYMENT";
-      const saved = await db.hotelBillingContract.updateMany({ where: { id: contract.id, version: contract.version }, data: {
+      const projection: ReturnType<typeof billingProjectionOf> = {
         status: state, stripeStatus: sub.status, stripeSubscriptionItemId: sub.items.data[0]!.id,
         currentPeriodStart: new Date(sub.current_period_start * 1000), currentPeriodEnd: new Date(sub.current_period_end * 1000),
         cancelAtPeriodEnd: sub.cancel_at_period_end, canceledAt: sub.canceled_at ? new Date(sub.canceled_at * 1000) : null,
-        lastInvoiceId: invoice?.id ?? null, lastInvoiceStatus: invoice?.status ?? null, lastReconciledAt: now,
-        version: { increment: 1 },
+        lastInvoiceId: invoice?.id ?? null, lastInvoiceStatus: invoice?.status ?? null,
+      };
+      // Compare a current row after all provider checks. An older captured row
+      // cannot establish a no-op after another event changes billing or review.
+      const current = await db.hotelBillingContract.findUniqueOrThrow({ where: { id: contract.id }, include: { acceptedOffer: true } });
+      assertImmutableOffer(current.acceptedOffer);
+      const bindingsMatch = sameBillingBindings(current, contract);
+      if (bindingsMatch && isDeepStrictEqual(billingProjectionOf(current), projection)) return;
+      if (!bindingsMatch || current.version !== contract.version) continue;
+      const saved = await db.hotelBillingContract.updateMany({ where: { id: contract.id, version: contract.version }, data: {
+        ...projection,
+        // This records the last persisted billing projection; individual event
+        // processing times remain in the ledger. No-ops do not churn version.
+        lastReconciledAt: (deps.now ?? (() => new Date()))(), version: { increment: 1 },
       } });
       if (saved.count === 1) return;
+      // A competing event may have committed this exact verified projection.
+      // Convergence never writes or rebases an old observation onto its version.
+      const latest = await db.hotelBillingContract.findUniqueOrThrow({ where: { id: contract.id }, include: { acceptedOffer: true } });
+      assertImmutableOffer(latest.acceptedOffer);
+      if (sameBillingBindings(latest, contract) && isDeepStrictEqual(billingProjectionOf(latest), projection)) return;
     } catch (error) {
       if (conflict(error)) continue;
       if (error instanceof HotelCommercialError && /EVIDENCE_MISMATCH|OFFER_INVALID|ATTEMPT_NOT_FOUND|INVOICE_REQUIRES_REVIEW/.test(error.code)) await reviewContract(db, contract.id, error.code);

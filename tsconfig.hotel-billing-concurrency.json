@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.hotel-commercial.json",
+  "include": [
+    "tests/hotel-billing-concurrency.database.test.ts"
+  ]
+}
