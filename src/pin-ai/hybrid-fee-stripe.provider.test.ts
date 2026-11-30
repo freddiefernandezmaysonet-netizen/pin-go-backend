@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { createHybridFeeStripeProvider } from "./hybrid-fee-stripe.provider.js";
 import { PIN_AI_HYBRID_BILLING_TERMS as TERMS } from "./billing-terms.js";
+import { bookingCampaignMetadata } from "../services/direct-booking-attribution.js";
 const fee = { reservationId: "r", organizationId: "org", propertyId: "p", amountCents: 100, currency: "USD",
   termsVersion: TERMS.version, stripeConnectedAccountId: "acct_host", stripePaymentIntentId: "pi_guest",
   stripeApplicationFeeId: "fee_platform", stripeCustomerId: "cus_host", stripeSubscriptionId: "sub_membership",
@@ -38,6 +39,7 @@ test("actual public checkout metadata fits Stripe's limit with hybrid consent an
       guestAcceptedSecurePreCheckinRequirementText: "accepted", toStripeMetadataValue: String,
       SECURE_PRECHECKIN_DISCLOSURE_VERSION: "v1", SECURE_PRECHECKIN_DISCLOSURE_SOURCE: "DIRECT_BOOKING_WEB_FORM",
       adultsCount: 1, childrenCount: 0, nights: 1, pricing: { nightlyRate: 100, cleaningFee: 0, amenitiesTotal: 0, taxesTotal: 0, totalAmount: 100 },
+      pricingSnapshot: { id: "pricing_snapshot_synthetic" }, bookingCampaignMetadata, req: { body: {} },
       cleanSelectedAmenityIds: [], connectedAccountId: "acct_host", basePlatformFeeAmount: 5,
       directBookingProtectionFeeAmount: 0, identityVerificationRequired: false, platformFeeAmount: enabled ? 6 : 5,
       hostPayoutAmount: enabled ? 94 : 95, guestAcceptedCancellationTermsAt: "2030-01-01",
@@ -47,6 +49,7 @@ test("actual public checkout metadata fits Stripe's limit with hybrid consent an
     // The billing wrapper removes this derived key and adds charge mode.
     delete values.hostPayoutStatus; values.stripeChargeMode = "DIRECT_CHARGE";
     assert.equal(Object.keys(values).length, 50);
+    assert.equal(values.pricingSnapshotId, "pricing_snapshot_synthetic");
     assert.deepEqual(JSON.parse(values.cancellationPolicySnapshot), policy);
     assert.equal(values.guestAcceptedCancellationTerms, "true");
     assert.equal(values.securePrecheckinAccepted, "true");
