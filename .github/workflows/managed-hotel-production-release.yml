@@ -1,0 +1,91 @@
+name: Managed Hotel Production Release Certification
+
+on:
+  pull_request:
+    branches: [release/cleaning-538-on-production-8e2e9274]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_hotel_release_auth_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_hotel_release_auth_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_release_auth_test
+      CI: "true"
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Prove exact reviewed product and operational release scope
+        run: |
+          node --test scripts/verify-managed-hotel-release-scope.test.mjs
+          node scripts/verify-managed-hotel-release-scope.mjs
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify combined schema and fresh authentication migration history
+        run: |
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+          ./node_modules/.bin/prisma migrate deploy --schema ./prisma
+      - name: Verify offline production migration preflight contracts
+        run: node --test scripts/hotel-release-preflight/gate.test.mjs
+      - name: Certify E1 through E8B authentication and hotel login regressions
+        run: >-
+          node --import tsx --test
+          src/auth/mobile-trusted-device.http.test.ts
+          src/auth/mfa-core.test.ts
+          src/auth/mfa-otp.test.ts
+          src/auth/mfa-otp-delivery.test.ts
+          src/auth/mfa-email-only-session-security.test.ts
+          src/auth/enterprise-auth-e4.test.ts
+          src/auth/enterprise-auth-e5.test.ts
+          src/auth/enterprise-auth-e6.test.ts
+          src/auth/mfa-email-branding.test.ts
+          src/auth/enterprise-auth-e7.test.ts
+          src/auth/enterprise-auth-e8a.test.ts
+          src/auth/enterprise-auth-e8b.test.ts
+          src/auth/app-review-login.test.ts
+      - name: Verify all five authentication TypeScript contracts
+        run: |
+          ./node_modules/.bin/tsc -p tsconfig.enterprise-auth-e5.json
+          ./node_modules/.bin/tsc -p tsconfig.enterprise-auth-e6.json
+          ./node_modules/.bin/tsc -p tsconfig.enterprise-auth-e7.json
+          ./node_modules/.bin/tsc -p tsconfig.enterprise-auth-e8a.json
+          ./node_modules/.bin/tsc -p tsconfig.enterprise-auth-e8b.json
+      - name: Load authentication routes and session enforcement modules
+        run: >-
+          node --import tsx --input-type=module -e "await Promise.all([
+          import('./src/auth/session-bound-token.ts'),
+          import('./src/auth/session-binding-shadow.ts'),
+          import('./src/auth/session-enforcement-runtime.ts'),
+          import('./src/auth/session-request-guard.ts'),
+          import('./src/auth/mfa-login.routes.ts'),
+          import('./src/middleware/requireAuth.ts'),
+          import('./src/routes/auth.routes.ts'),
+          import('./src/routes/public.signup.success.routes.ts')
+          ])"
+      - name: Verify the retained certified Channex core
+        run: node --import tsx --test src/contracts/channex-certified-core.freeze.test.ts

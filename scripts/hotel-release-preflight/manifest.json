@@ -1,0 +1,587 @@
+{
+  "formatVersion": 1,
+  "productionBase": "06c89bfa639e3763ac7d82aecec064ae903985e1",
+  "reviewedProductCommit": "7c686f424375926e46ecb23e8e7b813c1554a6ad",
+  "reviewedProductTree": "96b33e9218ab560d3fa5226429963f3fb994b68b",
+  "migrationProviderLockSha256": "99836963713b4f5b269ad49af0ed3d7b0b2e336115c2f92dc9ac683d139d0900",
+  "schemaFiles": [
+    {
+      "path": "prisma.config.ts",
+      "checksum": "e3c9cf80ceaa6baa44cdb258eb1c251e0a0a3e5932d778dc6a5ada24a1b3947f"
+    },
+    {
+      "path": "prisma/auth.prisma",
+      "checksum": "d4b01980a078ef600998aea648fef054fdf5fc13b5ca1c1f7cc50247cc5f194e"
+    },
+    {
+      "path": "prisma/channex-ari.prisma",
+      "checksum": "c3b7473cac44991e330735ed0a058734e82cfaeed6a9168d2237edcb495c70d4"
+    },
+    {
+      "path": "prisma/channex-host-messaging.prisma",
+      "checksum": "d470e530124e3a620f1451f3a85c2a75ef164347a5c7164f4664cc549eada2b2"
+    },
+    {
+      "path": "prisma/channex-pin-ai.prisma",
+      "checksum": "f49f3f5d2ae6ae973b1b5c51460a2973a683c80d8a84926a20b260a25272de18"
+    },
+    {
+      "path": "prisma/channex-property-config.prisma",
+      "checksum": "041d2b4d1eebddf0e04ea9f2df6ea02cedf1feec676bb672ffbd144304196541"
+    },
+    {
+      "path": "prisma/pin-ai-local-places-usage.prisma",
+      "checksum": "35f07e4202368efbd3787a5deb58c1f0b5cd55ef27de2deea6f6dcded1737553"
+    },
+    {
+      "path": "prisma/property-nightly-restriction.prisma",
+      "checksum": "874ef86e61217950556d988e25c7e043df9d4a88b03cd9468245f563efaff1c5"
+    },
+    {
+      "path": "prisma/schema.prisma",
+      "checksum": "f2d1107753d0102b78d19f200d165fe9ee34f2d807aced55a1679d910fa83066"
+    }
+  ],
+  "migrations": [
+    {
+      "name": "20260107205149_init",
+      "checksum": "ce089ef3736778b8f63f8559939887e1081a66ddf9ce4f812a3d25e11c8639e7",
+      "kind": "historical"
+    },
+    {
+      "name": "20260108161938_pingo_core",
+      "checksum": "abfb73afdd427209f38d59ec57401f88ead9db1d2fd2d71a5feae868d3ea2d43",
+      "kind": "historical"
+    },
+    {
+      "name": "20260109001720_message_log",
+      "checksum": "ce017c8ee537adfb0136e9dc1762de57a6db36e93212e25bded2eb3ba7a655ff",
+      "kind": "historical"
+    },
+    {
+      "name": "20260121025820_prime_notify_state",
+      "checksum": "7e34a2505e5447558c8e703fa36254b265c6878d24635738d4bfb20c0a6ce5f7",
+      "kind": "historical"
+    },
+    {
+      "name": "20260129164811_staff_cleaning",
+      "checksum": "2897ec6f96026f2133c52e4108bad0d15228d9f6f58916cff8732331c1af3560",
+      "kind": "historical"
+    },
+    {
+      "name": "20260130004208_add_guest_token",
+      "checksum": "8fbc0ffbbf75cf09a947dc1dc18b0568a7a8138af14e3fd05ae724089fbdfa4b",
+      "kind": "historical"
+    },
+    {
+      "name": "20260130142931_add_guest_link_reminder_log",
+      "checksum": "f92f3183076c7675dfe59016e3d96f7602f0da21cb8912890e66fbfe411255ca",
+      "kind": "historical"
+    },
+    {
+      "name": "20260130213752_add_reservation_ingest_key",
+      "checksum": "86581e3798fb05f01b5616ec9cbc5ae08a546b606628f2a0e9b8005ac126dec1",
+      "kind": "historical"
+    },
+    {
+      "name": "20260202172051_add_access_code",
+      "checksum": "9740b86b3ec31e09ad4bf506ae13f57a0679df0b2b6f805163965ff4b581280d",
+      "kind": "historical"
+    },
+    {
+      "name": "20260202184816_access_code_secure_storage",
+      "checksum": "0a2f801242267b931ca739f83d76f322a7c1bb1a4f65137a320ccf43e92b3248",
+      "kind": "historical"
+    },
+    {
+      "name": "20260203215520_subscription_org_unique_and_staffassignment_pair_unique",
+      "checksum": "041ad930b8713dccb428d6a60cabc0ea2c0c4db296e127715476cb3aa91d8aed",
+      "kind": "historical"
+    },
+    {
+      "name": "20260205001023_nfc_cards",
+      "checksum": "d1e4eae7912dbdb18cea2a06aefc24a520fe189297625fc563f8de8e81a1d252",
+      "kind": "historical"
+    },
+    {
+      "name": "20260206033530_add_subscription_entitled_locks",
+      "checksum": "1f2b0f2dbd656ef4dff80a889962e346efdafb26fbe43e90fe506f3b08d919d3",
+      "kind": "historical"
+    },
+    {
+      "name": "20260216032142_add_nfc_scheduled",
+      "checksum": "62995a6a5e5b797ec58a5e66d4fc28fcc1540ed8c87507ba505d5d656b58174c",
+      "kind": "historical"
+    },
+    {
+      "name": "20260719205500_add_identity_check_connect_fee_snapshots",
+      "checksum": "8a12bb35e21263fd558dada0f76fae4ae6f88be2aaf3026fd67e1d9511c35b5f",
+      "kind": "historical"
+    },
+    {
+      "name": "20260726223000_reconcile_prisma_migration_history_01",
+      "checksum": "81b970a2193027c850f92a4c016614dd4214c161c9b183f0278101d6343a9f25",
+      "kind": "historical"
+    },
+    {
+      "name": "20260726223001_reconcile_prisma_migration_history_02",
+      "checksum": "ccc3b11c3bdd3a1e9b24d9181ea25ab8c4188ae75304e24e7227fa923737d94f",
+      "kind": "historical"
+    },
+    {
+      "name": "20260726223002_reconcile_prisma_migration_history_03",
+      "checksum": "1f7cb0e6a4dea4cd6f0b5cb0936c87b6a019fe31b3e86931d1b64b98c95ecd10",
+      "kind": "historical"
+    },
+    {
+      "name": "20260726223003_reconcile_prisma_migration_history_04",
+      "checksum": "5a8107282fbffcc1247270bee2ec8c4caf1eac262120b3f2773e2afe0b11e1e1",
+      "kind": "historical"
+    },
+    {
+      "name": "20260726223004_reconcile_prisma_migration_history_05",
+      "checksum": "e548d804461892a2f618d587ce14b94b9f7081c477ce7ec3c04797afe7469c1e",
+      "kind": "historical"
+    },
+    {
+      "name": "20260728011000_add_channex_outbound_ari",
+      "checksum": "0a75792981a7fbeead6bd4f0e7aa9129b4c7677d4e35d83d2152535e0f5bc7bf",
+      "kind": "historical"
+    },
+    {
+      "name": "20260808120000_add_channex_ari_changed_fields",
+      "checksum": "6fae9b2ee6324e449a724ade4dd612dac7ea71ed3eb240788e3ba00017231f18",
+      "kind": "historical"
+    },
+    {
+      "name": "20260809233000_add_nightly_stay_restriction_overrides",
+      "checksum": "beca2069540b318a1af420da1e1faca75c298b7cda34ba711a762e7d7f628f96",
+      "kind": "historical"
+    },
+    {
+      "name": "20260810143500_repair_property_nightly_restriction_table",
+      "checksum": "00aeb6be51090911257bd4cc1d7c5b1892e77c9b5340a5c0d4009ffd1d4551de",
+      "kind": "historical"
+    },
+    {
+      "name": "20260813225541_add_reservation_modification_lifecycle",
+      "checksum": "d497270fe054c8cda6d6b59c378b47b6e754403ece3d216de4d42e4701480056",
+      "kind": "historical"
+    },
+    {
+      "name": "20260815211904_add_custom_branding_v1",
+      "checksum": "a0f6325922bebf2b80c8ef99c2ad1a0706cf52bc1983ae7cb96a48357a0eef69",
+      "kind": "historical"
+    },
+    {
+      "name": "20260817174418_add_spanish_public_description",
+      "checksum": "a5d2b8bfdea9f8f7ed4ca2aeda54edec2a2de7152dd84c9e0b5c7acf1bdef4de",
+      "kind": "historical"
+    },
+    {
+      "name": "20260818120000_extend_guest_journey_enterprise_lifecycle",
+      "checksum": "a71495c9efab53f1ec15d1ee2b39fed70613103826bdddc51ccbb8ba221d2f47",
+      "kind": "historical"
+    },
+    {
+      "name": "20260818121000_add_guest_journey_enterprise_intents",
+      "checksum": "5c3881292e73cbfa97c9d6bb54784d30d40c0cd9bef0c4516fd8fedb83e2360d",
+      "kind": "historical"
+    },
+    {
+      "name": "20260820133000_add_channex_property_config",
+      "checksum": "c616860267a9c059c765961dee000db2cf5bb55dc93d960310d7dc1a6cb7a83a",
+      "kind": "historical"
+    },
+    {
+      "name": "20260822020000_add_guest_journey_owner_runtime",
+      "checksum": "b130521f68027ebcb4df17e8a5289280dac28af5dce18b7fd8e7578680cbbe86",
+      "kind": "historical"
+    },
+    {
+      "name": "20260823040000_add_guest_journey_communication_evidence",
+      "checksum": "5ba861cab0d53dab49ce886694dd23a34c653e74f7e58b9eb0708d3e743c030f",
+      "kind": "historical"
+    },
+    {
+      "name": "20260825120000_add_apms_runtime_truth",
+      "checksum": "2a516753f40a9292ca2c1eb80581631332f1165ba111e935cc076f8432e27796",
+      "kind": "historical"
+    },
+    {
+      "name": "20260829170000_expand_guest_journey_owner_attempt_contract",
+      "checksum": "3e8f71f8f87284b7f005bf203fc6173e5fa3b26ea9992f90564073b5d8c15f00",
+      "kind": "historical"
+    },
+    {
+      "name": "20260902010000_add_enterprise_reviews_e1",
+      "checksum": "0c05b386abda7130f58b031c0dc3384e0f50e64046d7cdfc34d7bf65d7685064",
+      "kind": "historical"
+    },
+    {
+      "name": "20260905190000_add_ota_distribution_persistence",
+      "checksum": "5102bc86eed0576ce856cb79491cd8bd2450691b20281b6f2cf2f938e30cccd6",
+      "kind": "historical"
+    },
+    {
+      "name": "20260907141000_add_enterprise_auth_e2_email_sms_otp",
+      "checksum": "da7ef1803992777bffd51a461cc2578f0284c2287f4aafe64ec3dc32f12fd80e",
+      "kind": "historical"
+    },
+    {
+      "name": "20260907230000_add_ota_channel_lifecycle_watermark",
+      "checksum": "78c2973db6046e6a746107498b3c1f50592d8143d95b79640676f01bb5590548",
+      "kind": "historical"
+    },
+    {
+      "name": "20260907230100_add_ota_channel_lifecycle_constraints",
+      "checksum": "0d8742d0f434675a0099e9c5dfb11fec2f22a93aedd51730acf5a561d29529e8",
+      "kind": "historical"
+    },
+    {
+      "name": "20260907230200_validate_ota_channel_lifecycle_constraints",
+      "checksum": "829871704d5f2eb13a7e02949969896c51e882bb82f2d6ef5a795dd82942f55f",
+      "kind": "historical"
+    },
+    {
+      "name": "20260907231000_add_ota_channel_external_listing_binding",
+      "checksum": "7e20f5d6c80e3086b0e6d7b80a5216cb66db91e38f9c885ffad09710f32e2d3b",
+      "kind": "historical"
+    },
+    {
+      "name": "20260907231100_validate_ota_channel_external_listing_constraint",
+      "checksum": "3a2f09f6b2b4b128b2ae94527a1ca7a87e6ae431e57a3ab0f1354a0bb8c7896c",
+      "kind": "historical"
+    },
+    {
+      "name": "20260907232000_add_ota_channel_external_listing_unique_index",
+      "checksum": "402893465f293ffc143c43e7eb69221fea0a4687f1f8791cf332f066db048f9e",
+      "kind": "historical"
+    },
+    {
+      "name": "20260911153000_add_property_postal_code",
+      "checksum": "209c55918180612dda7395a8b0e26465fadb26d771979258054909f8b010b292",
+      "kind": "historical"
+    },
+    {
+      "name": "20260916133000_add_enterprise_auth_e4_trusted_session",
+      "checksum": "440e0127cb39b1d285f9f23d4414f04cf939d162757e004cc364c0dcf015a3ac",
+      "kind": "historical"
+    },
+    {
+      "name": "20260921120000_add_pin_ai_property_knowledge_v1",
+      "checksum": "52b4db78093060f86dd0d97b131028c14af874bb01495a91e466e7b75e998b69",
+      "kind": "historical"
+    },
+    {
+      "name": "20260921133000_add_property_nearby_places",
+      "checksum": "09fa60638bc7a95345b79331aa366237dc6f36eb9c697a840dcf93bc51372c76",
+      "kind": "historical"
+    },
+    {
+      "name": "20260921143000_add_pin_ai_guest_conversation_sessions",
+      "checksum": "700a8d30a9fa4ca254ed92e9c9995d1a88fec09ef2196fb946e3602fb9679e33",
+      "kind": "historical"
+    },
+    {
+      "name": "20260921154000_add_nearby_place_bilingual_content",
+      "checksum": "566534b81b4201991c3ac82ca036320649311f9c2777ebe3e0de07761b33f299",
+      "kind": "historical"
+    },
+    {
+      "name": "20260922152000_property_protection_card_on_file_v1_model",
+      "checksum": "3ff249ecca25208857363aa5b6653b6174f1bc6bbf9e3e384289e5da928a6f23",
+      "kind": "historical"
+    },
+    {
+      "name": "20260922180500_damage_case_v1_model",
+      "checksum": "0e04a1a893365377c4e01b7c348e1879921bb3dedd486c8d31018ab0e6c9eb00",
+      "kind": "historical"
+    },
+    {
+      "name": "20260922204500_damage_case_guest_response_non_charging",
+      "checksum": "072d074cf23c981e69e22f479df0fed98791dd94eb022f65192cab4672861381",
+      "kind": "historical"
+    },
+    {
+      "name": "20260923152500_add_property_listing_details_v1",
+      "checksum": "8c7ff7efa72d70f3463f89593b9835ba8b813d56f46b5a97b651faa7e2e54921",
+      "kind": "historical"
+    },
+    {
+      "name": "20260923180000_stripe_connect_provisioning",
+      "checksum": "ab5ed976bac064723566172c9648be1a8b9a354461eca888587372f7e08c421e",
+      "kind": "historical"
+    },
+    {
+      "name": "20260923210000_damage_case_payment_authorization",
+      "checksum": "f5a43e74504994eea14b608f356a1e3f0baa23fa437c5ddec085fea353606b2d",
+      "kind": "historical"
+    },
+    {
+      "name": "20260924131500_add_listing_property_type",
+      "checksum": "982ae0dbc87e8ec19aa6dba8802665b1ee8312aa0cc1fc72b332981191491479",
+      "kind": "historical"
+    },
+    {
+      "name": "20260924133000_add_listing_features_v1",
+      "checksum": "f2c5a28c00ef210f68d20886875e3b1eab6bcb3eaf4d1ea67a926f22f13e2cee",
+      "kind": "historical"
+    },
+    {
+      "name": "20260925170000_damage_case_payment_attempt",
+      "checksum": "0735fb7dab8da9b148151447f219f78957597928cc8e3b5d08d375679a44c9d5",
+      "kind": "historical"
+    },
+    {
+      "name": "20260925221500_add_listing_experience_tags_v1",
+      "checksum": "3646d3ee9c3ab48c9a936a9b5616cdac596c1562cc2ef2fa08d2a022c40233cc",
+      "kind": "historical"
+    },
+    {
+      "name": "20260926030000_add_pin_ai_action_proposal_foundation_v1",
+      "checksum": "74c1de2040f38211a21a81282f0679baccf4689ac125075b4296e7577e975bfa",
+      "kind": "historical"
+    },
+    {
+      "name": "20260926174500_add_message_delivery_outcomes_v1",
+      "checksum": "04b5126296ead99b1990e8067a2c0937d499d31979df83f78fb76c5bfaf75ad2",
+      "kind": "historical"
+    },
+    {
+      "name": "20260927032500_pin_ai_guest_history_v1",
+      "checksum": "4a8a6db75be94afc2598a88f9f0eacb02b0fb2c76986e73ff90d1d4613228204",
+      "kind": "historical"
+    },
+    {
+      "name": "20260927173000_ttlock_gateway_health_foundation_v1",
+      "checksum": "43d63cd931eff85d086dce96e68e1d72ff0295e6f1678a1a96c4cd58dd665593",
+      "kind": "historical"
+    },
+    {
+      "name": "20260927180000_pin_ai_host_incident_threads",
+      "checksum": "4f75953b816801bfbda824d5a71b18d527f2919de2648f8f19fbecc41554a9c0",
+      "kind": "historical"
+    },
+    {
+      "name": "20260928024500_cleaning_followup_v1_foundation",
+      "checksum": "796c7ed928ccb83079505ec346dfcb9fb9a145825aba9831795cb2f3a867f87d",
+      "kind": "historical"
+    },
+    {
+      "name": "20260929060000_add_guest_mobile_identity_foundation",
+      "checksum": "1bf068f78853599ddd6c2d424d7f11cd7bdd5baa684c90489ecb3cb6f32eebcd",
+      "kind": "historical"
+    },
+    {
+      "name": "20260929113000_mobile_access_credential_foundation_v1",
+      "checksum": "0a4db83f4aef657e76f6c2681a58ea863acaae05e98a479905c3248f28678c2c",
+      "kind": "historical"
+    },
+    {
+      "name": "20260929135000_ttlock_recipient_identity_foundation_v1",
+      "checksum": "bfbf388e0b7ce2d9527693287917ef990503c6162626ce4dc6117c59555b0756",
+      "kind": "historical"
+    },
+    {
+      "name": "20260929162500_mobile_access_revoke_recovery_v1",
+      "checksum": "bae64c568823e94ad20a56515b3dd4ecdd99137fd86a135db4cb38da96901443",
+      "kind": "historical"
+    },
+    {
+      "name": "20260930210000_staff_preferred_language_v1",
+      "checksum": "9027d03dc6dead282304f029991fc31dd7f16b6dad0370aac0e09f59a89558b2",
+      "kind": "historical"
+    },
+    {
+      "name": "20261001110000_property_stay_time_settings_v1",
+      "checksum": "848dc881ee67925f88af326639cc457b64704ddb01773ee8fdd7dea58a80f9df",
+      "kind": "historical"
+    },
+    {
+      "name": "20261001183000_cleaning_work_confirmation_history",
+      "checksum": "20cd60db321dc5becbadc2f56065cf9f29f320941625da3d5b246927c5d37d0a",
+      "kind": "historical"
+    },
+    {
+      "name": "20261002130000_property_test_classification",
+      "checksum": "347d9d1dff2680d02e67c39b1684832cf1e46b66d5648695bcec95feb0dc1397",
+      "kind": "historical"
+    },
+    {
+      "name": "20261003010000_channex_host_message_send",
+      "checksum": "a793c6358387d18af4badc1d123167208515f006cfdf05caa0a8e60c27a098af",
+      "kind": "historical"
+    },
+    {
+      "name": "20261003010000_stay_time_recovery",
+      "checksum": "73e34f34c3010a6bcf80ac2c267b887b8d96bd0b9cc61a827d75f2dd73a0028b",
+      "kind": "historical"
+    },
+    {
+      "name": "20261003160000_property_arrival_location",
+      "checksum": "2b688f63629b13046f28413a0fbe46ffd1030591688d4cf838faf7c7888709b3",
+      "kind": "historical"
+    },
+    {
+      "name": "20261003181000_channex_pin_ai_inbound",
+      "checksum": "8b2dd8ab18cc5d28e57d6d239892d374841c6b340c026102bf42b17cabbc6eba",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006170000_pin_ai_property_activation",
+      "checksum": "85394b5c48db03082e8328117bad109d3682e838a3f26e9329edbffa47f70e0f",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006173000_pin_ai_billing_acceptance",
+      "checksum": "4e6ad7eed66199172f02e06e8939c795fcd2b67f494f353cf9481851e2668af0",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006174000_pin_ai_reservation_fee",
+      "checksum": "e7251d5b092930d08f5eb5522d720ab7b67f2865af84cf6bc09680655a11eabf",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006180000_pin_ai_fee_invoice_export",
+      "checksum": "e9333590d4b398840d2744ec15df66e08e9f543edca99b366dd584ab581802bc",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006193000_pin_ai_connect_debit",
+      "checksum": "01ae270a9c47ce524bb37526c73d47cdcea5d80626abedc0abc3b6449c6c9dbb",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006200000_pin_ai_service_enrollment",
+      "checksum": "5cbcf2eea2e80e2ec425d61c1315b5e92b344c8c306af5892c9b716244c0c2d2",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006220000_cleaner_account_access_v1",
+      "checksum": "9386a34f326f15c341599bdd266beb18614598c632aba0c5a142e90e55e371e8",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006230000_cleaning_checklist_v1",
+      "checksum": "f020748bf4ea93a65bf773dca37316ecc753d4d14f7efc569f257fad80a10adc",
+      "kind": "historical"
+    },
+    {
+      "name": "20261006231500_identity_check_host_consent",
+      "checksum": "7b5e1eb927704d84e4418e872827f6f90262bd9675b4c1f2bd7ec3cb1b5f7472",
+      "kind": "historical"
+    },
+    {
+      "name": "20261007090000_cleaner_nfc_programming_attempts",
+      "checksum": "29287e504d37745755fd6f0d572b45c277ad1b2bf98bc6ea51dfc8d1f5bc5b95",
+      "kind": "historical"
+    },
+    {
+      "name": "20261007190000_cleaning_work_issue_reports",
+      "checksum": "59278b5f29ebd034a0aeba518c0ac81762eafb55b1f96d5c4c88ed7d707ec0f6",
+      "kind": "historical"
+    },
+    {
+      "name": "20261007193000_cleaning_recovery_policy",
+      "checksum": "523b922f87e27f14666353085ae8fe723b97ac4fba583f7ca9d2b85b044582c2",
+      "kind": "historical"
+    },
+    {
+      "name": "20261007195500_pin_ai_property_fee_exemption",
+      "checksum": "ad9099eb3593280bf3bd62477424eaa70b393a3586850b8dd66fd93b39a46252",
+      "kind": "historical"
+    },
+    {
+      "name": "20261007200000_cleaning_access_extension",
+      "checksum": "5ba81156affe77343b5121dd54cb189dbf0061150401dee270b3c44ce1f4a64f",
+      "kind": "historical"
+    },
+    {
+      "name": "20261012000000_pin_ai_hybrid_fee",
+      "checksum": "9778b684dd8d68d567f65f0c9fdda9f34a73bdad0ae14a41f63df0fc519c9e68",
+      "kind": "historical"
+    },
+    {
+      "name": "20261013000000_pin_ai_local_places_usage",
+      "checksum": "67112c55f59cffcd86b3d89bb48fa9a107d39f2be08bfec6c1449b8be71077a9",
+      "kind": "historical"
+    },
+    {
+      "name": "20261013160000_sales_voice_crm_foundation_v1",
+      "checksum": "34baf8e350657e82f7bcfd1bed23e438cb1ad227395dd5852df8779441aeabca",
+      "kind": "historical"
+    },
+    {
+      "name": "20261013170000_sales_live_watchdog_v1",
+      "checksum": "2a47883c1d81b1f7b74536c69c96747f945ab8f379cefb19423ae6ef22921c26",
+      "kind": "historical"
+    },
+    {
+      "name": "20261013221500_sales_voice_recovery_lease_v1",
+      "checksum": "929de73176fd5779de192a55f08c3a55fdc61a49b54ea06002b6dba00586b2dc",
+      "kind": "historical"
+    },
+    {
+      "name": "20261016210000_host_mobile_push_registry",
+      "checksum": "9248223bf0ac7eb3e077719739c2e6a5455f8f8eaf82c962683c6dd025a2ff48",
+      "kind": "historical"
+    },
+    {
+      "name": "20261018163000_host_notification_inbox",
+      "checksum": "af8979337743d3dbd1d48b448802d3fd0af7de0d8da947bd5b1a7a9b778ea356",
+      "kind": "historical"
+    },
+    {
+      "name": "20261020190000_host_reservation_notification",
+      "checksum": "cf8fd499b68cf7faa726e2100ef43f711c335165614bc3119fe0bd3c8ed2eb46",
+      "kind": "historical"
+    },
+    {
+      "name": "20261020210000_host_session_policy",
+      "checksum": "a10d16f44751e93377b8f2c08c2468bab2b808a6884dcf0e5a9451b7ce3ddcdf",
+      "kind": "historical"
+    },
+    {
+      "name": "20261020220000_host_push_persistent_device",
+      "checksum": "af59ce2e8c508e91995452885659f3ff85e2627c06f569cf4b7a6b1c8457de91",
+      "kind": "historical"
+    },
+    {
+      "name": "20261026030000_ota_guest_app_activation",
+      "checksum": "c04c7512c54b7cde5463efb3323080e47b460109484a6e2c4766a63bbe9e8ad5",
+      "kind": "historical"
+    },
+    {
+      "name": "20261111170000_direct_booking_discounts",
+      "checksum": "8a00922313284aebf936d00eb5a8484ee569e98e9e3bce4a35fa50703aeb1cb2",
+      "kind": "historical"
+    },
+    {
+      "name": "20261123013000_message_delivery_receipt_capture",
+      "checksum": "bb248f419bf2a1c26f87e143dcf3f73184c4c241ba0c97886d2784e3718a0487",
+      "kind": "historical"
+    },
+    {
+      "name": "20261123014500_message_delivery_account_binding",
+      "checksum": "4c0ab69b83a2b77ccc653957d74851cb260f9ef9a4162cb94a8e473c31b2cd6b",
+      "kind": "historical"
+    },
+    {
+      "name": "20261123130000_message_delivery_receipt_processing",
+      "checksum": "18bb01b4065d97b764452d5e1d8ea27db553a32b08ef7d8d6c2a95d086d751fd",
+      "kind": "historical"
+    },
+    {
+      "name": "20261130140000_managed_hotel_setup",
+      "checksum": "618908b8535d07d2d03670f0665c93372a51ee40c98dbdf98a91c06ea1f052ba",
+      "kind": "hotel"
+    },
+    {
+      "name": "20261130160000_hotel_owner_access",
+      "checksum": "b18f6742a85591c0bfc0602b1dbe0d1b9e6d2ab25ffdb3b548df248b9fbb3d6b",
+      "kind": "hotel"
+    }
+  ]
+}
