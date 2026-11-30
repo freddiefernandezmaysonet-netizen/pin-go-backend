@@ -73,6 +73,11 @@ jobs:
           SCOPE_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
           SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [ "${GITHUB_HEAD_REF:-}" = "feat/hotel-commercial-offers" ]; then
+            node --test scripts/verify-hotel-commercial-pr-scope.test.mjs
+            node scripts/verify-hotel-commercial-pr-scope.mjs
+            exit 0
+          fi
           if [ "${GITHUB_BASE_REF:-}" = "release/cleaning-538-on-production-8e2e9274" ]; then
             node --test scripts/verify-managed-hotel-release-scope.test.mjs
             node scripts/verify-managed-hotel-release-scope.mjs
