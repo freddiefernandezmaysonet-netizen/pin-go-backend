@@ -4,10 +4,12 @@ import test from "node:test";
 import {
   acceptOrganizationOwnerInvitation,
   createOrganizationOwnerInvitation,
+  createOrganizationOwnerInvitationInTransaction,
   inspectOrganizationOwnerInvitation,
   OrganizationInvitationError,
   revokeOrganizationOwnerInvitation,
   type OrganizationInvitationServiceOptions,
+  type OrganizationInvitationTransactionClient,
 } from "./organization-invitation.service.js";
 import { BrandPolicyError } from "./brand-policy.js";
 
@@ -42,6 +44,10 @@ type MockInput = {
   existingUser?: unknown;
   invitation?: unknown;
   consumeCount?: number;
+  hotel?: unknown;
+  transactionInvitation?: unknown;
+  transactionCommitError?: unknown;
+  userCreateError?: unknown;
 };
 
 function mockOrganizationInvitationDb(input: MockInput = {}) {
@@ -49,6 +55,7 @@ function mockOrganizationInvitationDb(input: MockInput = {}) {
     transactions: 0,
     actorFindUnique: [] as unknown[],
     userFindUnique: [] as unknown[],
+    userFindFirst: [] as unknown[],
     userCreate: [] as unknown[],
     organizationFindUnique: [] as unknown[],
     invitationFindUnique: [] as unknown[],
@@ -58,6 +65,10 @@ function mockOrganizationInvitationDb(input: MockInput = {}) {
   };
 
   const dashboardUser = {
+    findFirst: async (args: unknown) => {
+      calls.userFindFirst.push(args);
+      return input.existingUser ?? null;
+    },
     findUnique: async (args: { where: Record<string, unknown> }) => {
       if ("id" in args.where) {
         calls.actorFindUnique.push(args);
@@ -75,6 +86,7 @@ function mockOrganizationInvitationDb(input: MockInput = {}) {
     },
     create: async (args: { data: Record<string, unknown> }) => {
       calls.userCreate.push(args);
+      if (input.userCreateError) throw input.userCreateError;
       return {
         id: "organization-owner-a",
         createdAt: NOW,
@@ -124,7 +136,17 @@ function mockOrganizationInvitationDb(input: MockInput = {}) {
           : input.organization;
       },
     },
-    organizationInvitation,
+    organizationInvitation: {
+      ...organizationInvitation,
+      findUnique: async (args: unknown) => {
+        if (!("transactionInvitation" in input)) return organizationInvitation.findUnique(args);
+        calls.invitationFindUnique.push(args);
+        return input.transactionInvitation;
+      },
+    },
+    hotelSetup: {
+      findUnique: async () => input.hotel ?? null,
+    },
   };
 
   const db = {
@@ -134,11 +156,13 @@ function mockOrganizationInvitationDb(input: MockInput = {}) {
       operation: (tx: typeof transaction) => Promise<unknown>
     ) => {
       calls.transactions += 1;
-      return operation(transaction);
+      const result = await operation(transaction);
+      if (input.transactionCommitError) throw input.transactionCommitError;
+      return result;
     },
   } as unknown as ServiceDb;
 
-  return { db, calls };
+  return { db, calls, transaction: transaction as unknown as OrganizationInvitationTransactionClient };
 }
 
 function assertInvitationError(
@@ -625,4 +649,83 @@ test("malformed token is rejected without database reads", async () => {
   );
   assert.equal(calls.invitationFindUnique.length, 0);
   assert.equal(calls.transactions, 0);
+});
+
+function linkedHotel(overrides: Record<string, unknown> = {}) {
+  return { id: "hotel-a", organizationId: "organization-a", name: "Hotel Azul", ownerEmail: "owner@example.com", ...overrides };
+}
+
+test("hotel invitation is created in the caller transaction with scoped current contact", async () => {
+  const { transaction, calls } = mockOrganizationInvitationDb({ hotel: linkedHotel() });
+  const result = await createOrganizationOwnerInvitationInTransaction(transaction, {
+    actor: { userId: "platform-admin-a" }, organizationId: "organization-a",
+    email: "Owner@Example.com", hotelSetupId: "hotel-a",
+  }, { now: () => NOW, generateToken: () => TOKEN });
+  assert.equal(calls.transactions, 0);
+  assert.equal(result.token, TOKEN);
+  assert.equal((calls.invitationCreate[0] as { data: { hotelSetupId: string } }).data.hotelSetupId, "hotel-a");
+  assert.deepEqual(calls.userFindFirst, [{ where: { email: { equals: "owner@example.com", mode: "insensitive" } }, select: { id: true } }]);
+});
+
+test("hotel invitation creation rejects missing, cross-organization or changed contacts before mutation", async () => {
+  for (const hotel of [null, linkedHotel({ organizationId: "organization-b" }), linkedHotel({ ownerEmail: "new@example.com" })]) {
+    const { transaction, calls } = mockOrganizationInvitationDb({ hotel });
+    await assert.rejects(createOrganizationOwnerInvitationInTransaction(transaction, {
+      actor: { userId: "platform-admin-a" }, organizationId: "organization-a",
+      email: "owner@example.com", hotelSetupId: "hotel-a",
+    }, { now: () => NOW, generateToken: () => TOKEN }), error => assertInvitationError(error, "ORGANIZATION_INVITATION_HOTEL_CONTACT_CHANGED"));
+    assert.equal(calls.invitationUpdateMany.length, 0);
+    assert.equal(calls.invitationCreate.length, 0);
+  }
+});
+
+test("linked inspection adds hotel name only and stale hotel contacts cannot inspect or accept", async () => {
+  const valid = mockOrganizationInvitationDb({ invitation: openInvitation({ hotelSetupId: "hotel-a", hotelSetup: linkedHotel() }) });
+  const inspected = await inspectOrganizationOwnerInvitation({ token: TOKEN }, { db: valid.db, now: () => NOW });
+  assert.deepEqual(inspected, { organizationName: "Casa Azul Management", ownerEmailHint: "o***@example.com", expiresAt: new Date("2026-08-18T19:59:59.000Z"), hotel: { name: "Hotel Azul" } });
+
+  for (const hotelSetup of [null, linkedHotel({ ownerEmail: null }), linkedHotel({ ownerEmail: "new@example.com" }), linkedHotel({ organizationId: "organization-b" })]) {
+    const { db, calls } = mockOrganizationInvitationDb({ invitation: openInvitation({ hotelSetupId: "hotel-a", hotelSetup }) });
+    await assert.rejects(inspectOrganizationOwnerInvitation({ token: TOKEN }, { db, now: () => NOW }), error => assertInvitationError(error, "ORGANIZATION_INVITATION_HOTEL_CONTACT_CHANGED"));
+    await assert.rejects(acceptOrganizationOwnerInvitation({ token: TOKEN, fullName: "Elena Rivera", password: "Secure!Pass2026" }, { db, now: () => NOW }), error => assertInvitationError(error, "ORGANIZATION_INVITATION_HOTEL_CONTACT_CHANGED"));
+    assert.equal(calls.transactions, 0);
+    assert.equal(calls.userCreate.length, 0);
+  }
+});
+
+test("acceptance rechecks current hotel contact inside transaction after password hashing", async () => {
+  const { db, calls } = mockOrganizationInvitationDb({
+    invitation: openInvitation({ hotelSetupId: "hotel-a", hotelSetup: linkedHotel() }),
+    transactionInvitation: openInvitation({ hotelSetupId: "hotel-a", hotelSetup: linkedHotel({ ownerEmail: "new@example.com" }) }),
+  });
+  await assert.rejects(acceptOrganizationOwnerInvitation({ token: TOKEN, fullName: "Elena Rivera", password: "Secure!Pass2026" }, {
+    db, now: () => NOW, passwordHasher: async () => "hashed-password",
+  }), error => assertInvitationError(error, "ORGANIZATION_INVITATION_HOTEL_CONTACT_CHANGED"));
+  assert.equal(calls.transactions, 1);
+  assert.equal(calls.userCreate.length, 0);
+});
+
+test("hotel acceptance checks existing accounts case-insensitively and does not reassign them", async () => {
+  const { db, calls } = mockOrganizationInvitationDb({
+    invitation: openInvitation({ hotelSetupId: "hotel-a", hotelSetup: linkedHotel() }),
+    existingUser: { id: "existing-user", email: "Owner@Example.com" },
+  });
+  await assert.rejects(acceptOrganizationOwnerInvitation({ token: TOKEN, fullName: "Elena Rivera", password: "Secure!Pass2026" }, {
+    db, now: () => NOW, passwordHasher: async () => "hashed-password",
+  }), error => assertInvitationError(error, "ORGANIZATION_INVITATION_EMAIL_REGISTERED"));
+  assert.deepEqual(calls.userFindFirst, [{ where: { email: { equals: "owner@example.com", mode: "insensitive" } }, select: { id: true } }]);
+  assert.equal(calls.userCreate.length, 0);
+});
+
+test("invitation commit conflicts and acceptance unique races return a retryable error", async () => {
+  const create = mockOrganizationInvitationDb({ transactionCommitError: { code: "P2034" } });
+  await assert.rejects(createOrganizationOwnerInvitation({ actor: { userId: "platform-admin-a" }, organizationId: "organization-a", email: "owner@example.com" }, {
+    db: create.db, now: () => NOW, generateToken: () => TOKEN,
+  }), error => assertInvitationError(error, "ORGANIZATION_INVITATION_RETRY_REQUIRED"));
+  for (const failure of [{ transactionCommitError: { code: "P2034" } }, { userCreateError: { code: "P2002" } }]) {
+    const { db } = mockOrganizationInvitationDb({ invitation: openInvitation(), ...failure });
+    await assert.rejects(acceptOrganizationOwnerInvitation({ token: TOKEN, fullName: "Elena Rivera", password: "Secure!Pass2026" }, {
+      db, now: () => NOW, passwordHasher: async () => "hashed-password",
+    }), error => assertInvitationError(error, "ORGANIZATION_INVITATION_RETRY_REQUIRED"));
+  }
 });

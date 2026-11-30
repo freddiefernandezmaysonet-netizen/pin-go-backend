@@ -19,6 +19,8 @@ export type OrganizationInvitationErrorCode =
   | "ORGANIZATION_INVITATION_EXPIRED"
   | "ORGANIZATION_INVITATION_ROLE_INVALID"
   | "ORGANIZATION_INVITATION_EMAIL_REGISTERED"
+  | "ORGANIZATION_INVITATION_HOTEL_CONTACT_CHANGED"
+  | "ORGANIZATION_INVITATION_RETRY_REQUIRED"
   | "ORGANIZATION_INVITATION_PASSWORD_WEAK";
 
 export class OrganizationInvitationError extends Error {
@@ -40,6 +42,7 @@ export type CreateOrganizationOwnerInvitationInput = {
   actor: OrganizationInvitationActorInput;
   organizationId: string;
   email: string;
+  hotelSetupId?: string;
 };
 
 export type AcceptOrganizationOwnerInvitationInput = {
@@ -64,9 +67,9 @@ export type OrganizationInvitationServiceOptions = {
   passwordHasher?: (password: string) => Promise<string>;
 };
 
-type OrganizationInvitationTransactionClient = Pick<
+export type OrganizationInvitationTransactionClient = Pick<
   typeof prisma,
-  "dashboardUser" | "organization" | "organizationInvitation"
+  "dashboardUser" | "organization" | "organizationInvitation" | "hotelSetup"
 >;
 
 type InvitationAcceptanceRecord = {
@@ -77,6 +80,13 @@ type InvitationAcceptanceRecord = {
   expiresAt: Date;
   acceptedAt: Date | null;
   revokedAt: Date | null;
+  hotelSetupId?: string | null;
+  hotelSetup?: {
+    id: string;
+    organizationId: string;
+    name: string;
+    ownerEmail: string | null;
+  } | null;
   organization: {
     id: string;
     name: string;
@@ -164,6 +174,22 @@ function hashInvitationToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+function rethrowInvitationConflict(error: unknown): never {
+  if (error && typeof error === "object" && "code" in error &&
+      ["P2002", "P2034"].includes(String(error.code))) {
+    throw new OrganizationInvitationError(
+      "ORGANIZATION_INVITATION_RETRY_REQUIRED",
+      "The invitation changed concurrently. Retry the request."
+    );
+  }
+  throw error;
+}
+
+function sameHotelContact(currentEmail: string | null, invitationEmail: string): boolean {
+  return currentEmail !== null && currentEmail.trim().normalize("NFKC").toLowerCase() ===
+    invitationEmail.trim().normalize("NFKC").toLowerCase();
+}
+
 function maskInvitationEmail(email: string): string {
   const separatorIndex = email.lastIndexOf("@");
   if (separatorIndex <= 0 || separatorIndex === email.length - 1) {
@@ -207,7 +233,9 @@ async function requireActivePlatformAdmin(
     );
   }
 
-  requireBrandManagerRole(actor.role);
+  // CLEANER was added after the branding policy's narrower role type. It has
+  // no invitation-management authority and must use the same denial path.
+  requireBrandManagerRole(actor.role === "CLEANER" ? null : actor.role);
   return actor.id;
 }
 
@@ -250,6 +278,16 @@ function requireOpenOwnerInvitation(
     );
   }
 
+  if (invitation.hotelSetupId && (!invitation.hotelSetup ||
+      invitation.hotelSetup.id !== invitation.hotelSetupId ||
+      invitation.hotelSetup.organizationId !== invitation.organizationId ||
+      !sameHotelContact(invitation.hotelSetup.ownerEmail, invitation.email))) {
+    throw new OrganizationInvitationError(
+      "ORGANIZATION_INVITATION_HOTEL_CONTACT_CHANGED",
+      "The hotel owner contact no longer matches this invitation."
+    );
+  }
+
   return invitation;
 }
 
@@ -261,6 +299,10 @@ const INVITATION_ACCEPTANCE_SELECT = {
   expiresAt: true,
   acceptedAt: true,
   revokedAt: true,
+  hotelSetupId: true,
+  hotelSetup: {
+    select: { id: true, organizationId: true, name: true, ownerEmail: true },
+  },
   organization: {
     select: {
       id: true,
@@ -269,11 +311,10 @@ const INVITATION_ACCEPTANCE_SELECT = {
   },
 } as const;
 
-export async function createOrganizationOwnerInvitation(
+function prepareOwnerInvitation(
   input: CreateOrganizationOwnerInvitationInput,
   options: OrganizationInvitationServiceOptions = {}
 ) {
-  const db = options.db ?? prisma;
   const now = options.now ?? (() => new Date());
   const generateToken =
     options.generateToken ?? generateOrganizationInvitationToken;
@@ -282,6 +323,7 @@ export async function createOrganizationOwnerInvitation(
     "organizationId"
   );
   const email = normalizeEmail(input.email);
+  const hotelSetupId = input.hotelSetupId === undefined ? undefined : requiredText(input.hotelSetupId, "hotelSetupId");
   const token = requireValidGeneratedToken(generateToken());
   const tokenHash = hashInvitationToken(token);
   const createdAt = now();
@@ -289,73 +331,102 @@ export async function createOrganizationOwnerInvitation(
     createdAt.getTime() + INVITATION_LIFETIME_MS
   );
 
-  const invitation = await db.$transaction(
-    async (transaction) => {
-      const tx = invitationTransactionClient(transaction);
-      const actorUserId = await requireActivePlatformAdmin(
-        tx,
-        input.actor.userId
+  return { organizationId, email, hotelSetupId, token, tokenHash, createdAt, expiresAt };
+}
+
+async function createPreparedOwnerInvitation(
+  tx: OrganizationInvitationTransactionClient,
+  input: CreateOrganizationOwnerInvitationInput,
+  prepared: ReturnType<typeof prepareOwnerInvitation>
+) {
+  const { organizationId, email, hotelSetupId, token, tokenHash, createdAt, expiresAt } = prepared;
+  const actorUserId = await requireActivePlatformAdmin(tx, input.actor.userId);
+  const organization = await tx.organization.findUnique({
+    where: { id: organizationId },
+    select: { id: true, name: true },
+  });
+  if (!organization) {
+    throw new OrganizationInvitationError(
+      "ORGANIZATION_INVITATION_ORGANIZATION_NOT_FOUND",
+      "The organization does not exist.",
+      { organizationId }
+    );
+  }
+
+  if (hotelSetupId) {
+    const hotel = await tx.hotelSetup.findUnique({
+      where: { id: hotelSetupId },
+      select: { organizationId: true, ownerEmail: true },
+    });
+    if (!hotel || hotel.organizationId !== organizationId || !sameHotelContact(hotel.ownerEmail, email)) {
+      throw new OrganizationInvitationError(
+        "ORGANIZATION_INVITATION_HOTEL_CONTACT_CHANGED",
+        "The hotel owner contact does not match the invitation."
       );
-      const organization = await tx.organization.findUnique({
-        where: { id: organizationId },
-        select: { id: true, name: true },
-      });
-      if (!organization) {
-        throw new OrganizationInvitationError(
-          "ORGANIZATION_INVITATION_ORGANIZATION_NOT_FOUND",
-          "The organization does not exist.",
-          { organizationId }
-        );
-      }
+    }
+  }
 
-      const existingUser = await tx.dashboardUser.findUnique({
-        where: { email },
-        select: { id: true },
-      });
-      if (existingUser) {
-        throw new OrganizationInvitationError(
-          "ORGANIZATION_INVITATION_EMAIL_REGISTERED",
-          "The invitation email already belongs to a dashboard user.",
-          { email }
-        );
-      }
+  const existingUser = hotelSetupId
+    ? await tx.dashboardUser.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } })
+    : await tx.dashboardUser.findUnique({ where: { email }, select: { id: true } });
+  if (existingUser) {
+    throw new OrganizationInvitationError(
+      "ORGANIZATION_INVITATION_EMAIL_REGISTERED",
+      "The invitation email already belongs to a dashboard user.",
+      { email }
+    );
+  }
 
-      await tx.organizationInvitation.updateMany({
-        where: {
-          organizationId,
-          email,
-          acceptedAt: null,
-          revokedAt: null,
-        },
-        data: { revokedAt: createdAt },
-      });
+  await tx.organizationInvitation.updateMany({
+    where: { organizationId, email, acceptedAt: null, revokedAt: null },
+    data: { revokedAt: createdAt },
+  });
 
-      return tx.organizationInvitation.create({
-        data: {
-          organizationId,
-          email,
-          role: "ORG_ADMIN",
-          tokenHash,
-          expiresAt,
-          createdByUserId: actorUserId,
-        },
-        select: {
-          id: true,
-          organizationId: true,
-          email: true,
-          role: true,
-          expiresAt: true,
-          createdAt: true,
-        },
-      });
+  const invitation = await tx.organizationInvitation.create({
+    data: {
+      organizationId,
+      email,
+      ...(hotelSetupId ? { hotelSetupId } : {}),
+      role: "ORG_ADMIN",
+      tokenHash,
+      expiresAt,
+      createdByUserId: actorUserId,
     },
-    { isolationLevel: "Serializable" }
-  );
+    select: {
+      id: true,
+      organizationId: true,
+      email: true,
+      role: true,
+      expiresAt: true,
+      createdAt: true,
+    },
+  });
 
-  return {
-    invitation,
-    token,
-  };
+  return { invitation, token };
+}
+
+/** The caller must use a Serializable transaction and handle commit conflicts. */
+export async function createOrganizationOwnerInvitationInTransaction(
+  tx: OrganizationInvitationTransactionClient,
+  input: CreateOrganizationOwnerInvitationInput,
+  options: Pick<OrganizationInvitationServiceOptions, "now" | "generateToken"> = {}
+) {
+  const prepared = prepareOwnerInvitation(input, options);
+  return createPreparedOwnerInvitation(tx, input, prepared).catch(rethrowInvitationConflict);
+}
+
+export async function createOrganizationOwnerInvitation(
+  input: CreateOrganizationOwnerInvitationInput,
+  options: OrganizationInvitationServiceOptions = {}
+) {
+  const db = options.db ?? prisma;
+  // Validate and create the opaque token before opening the transaction, as in
+  // the existing organization invitation flow. A retry is a new request.
+  const prepared = prepareOwnerInvitation(input, options);
+  return db.$transaction(
+    transaction => createPreparedOwnerInvitation(invitationTransactionClient(transaction), input, prepared),
+    { isolationLevel: "Serializable" }
+  ).catch(rethrowInvitationConflict);
 }
 
 export async function acceptOrganizationOwnerInvitation(
@@ -406,10 +477,9 @@ export async function acceptOrganizationOwnerInvitation(
         acceptedAt
       );
 
-      const existingUser = await tx.dashboardUser.findUnique({
-        where: { email: current.email },
-        select: { id: true },
-      });
+      const existingUser = current.hotelSetupId
+        ? await tx.dashboardUser.findFirst({ where: { email: { equals: current.email, mode: "insensitive" } }, select: { id: true } })
+        : await tx.dashboardUser.findUnique({ where: { email: current.email }, select: { id: true } });
       if (existingUser) {
         throw new OrganizationInvitationError(
           "ORGANIZATION_INVITATION_EMAIL_REGISTERED",
@@ -471,7 +541,7 @@ export async function acceptOrganizationOwnerInvitation(
       };
     },
     { isolationLevel: "Serializable" }
-  );
+  ).catch(rethrowInvitationConflict);
 }
 
 export async function inspectOrganizationOwnerInvitation(
@@ -492,6 +562,8 @@ export async function inspectOrganizationOwnerInvitation(
     organizationName: openInvitation.organization.name,
     ownerEmailHint: maskInvitationEmail(openInvitation.email),
     expiresAt: openInvitation.expiresAt,
+    ...(openInvitation.hotelSetupId && openInvitation.hotelSetup
+      ? { hotel: { name: openInvitation.hotelSetup.name } } : {}),
   };
 }
 
@@ -542,5 +614,5 @@ export async function revokeOrganizationOwnerInvitation(
       });
     },
     { isolationLevel: "Serializable" }
-  );
+  ).catch(rethrowInvitationConflict);
 }

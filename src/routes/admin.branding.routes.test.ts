@@ -163,6 +163,32 @@ function validIdentity() {
   };
 }
 
+test("owner invitation creation and revocation report concurrency conflicts as retryable 503", async () => {
+  for (const code of ["P2002", "P2034"]) {
+    await withTransactionStub(async () => {
+      throw { code, message: "private database conflict details" };
+    }, async () => {
+      for (const path of [
+        "/api/internal/admin/branding/organizations/organization-a/owner-invitations",
+        "/api/internal/admin/branding/owner-invitations/invitation-a/revoke",
+      ]) {
+        const response = await requestRoute(path, {
+          method: "POST",
+          body: JSON.stringify({ email: "owner@example.com" }),
+        }, platformAdmin());
+        assert.equal(response.status, 503);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        const body = await response.json() as Record<string, unknown>;
+        assert.equal(body.ok, false);
+        assert.equal(body.error, "ORGANIZATION_INVITATION_RETRY_REQUIRED");
+        assert.equal(JSON.stringify(body).includes("private database conflict details"), false);
+        assert.equal(JSON.stringify(body).includes(code), false);
+        assert.equal(body.token, undefined);
+      }
+    });
+  }
+});
+
 test("router exposes only the thirteen approved internal operations", () => {
   const layers = (
     adminBrandingRouter as unknown as { stack: RouterLayer[] }

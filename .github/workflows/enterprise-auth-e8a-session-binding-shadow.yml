@@ -8,6 +8,8 @@ on:
       - ".github/workflows/enterprise-auth-e6-email-otp-canary.yml"
       - ".github/workflows/enterprise-auth-e7-global-email-mfa.yml"
       - ".github/workflows/enterprise-auth-e8a-session-binding-shadow.yml"
+      - "scripts/verify-managed-hotel-pr-scope.mjs"
+      - "scripts/verify-managed-hotel-pr-scope.test.mjs"
       - ".github/workflows/enterprise-auth-e8b-session-enforcement.yml"
       - "src/auth/session-bound-token.ts"
       - "src/auth/session-binding-shadow.ts"
@@ -109,6 +111,10 @@ jobs:
           fi
           git fetch --no-tags origin main:refs/remotes/origin/main
 
+          if [ "${GITHUB_HEAD_REF:-}" = "feat/managed-hotel-setup-foundation" ]; then
+            node --test scripts/verify-managed-hotel-pr-scope.test.mjs
+            node scripts/verify-managed-hotel-pr-scope.mjs
+          else
           test -z "$(git diff --name-only origin/main...HEAD -- prisma/migrations)"
           test -z "$(git diff --name-only origin/main...HEAD -- prisma/auth.prisma src/lib/auth.ts src/lib/prisma.ts src/server.ts src/controllers/password.controller.ts src/routes/public.signup.success.routes.ts)"
 
@@ -117,6 +123,7 @@ jobs:
           review_allowed='^(docs/app-review-account\.md|src/auth/app-review-access\.ts|src/auth/app-review-access\.test\.ts|src/auth/app-review-login\.test\.ts|src/auth/app-review-database\.test\.ts|src/auth/enterprise-auth-e7\.test\.ts|src/services/provision-app-review-account\.ts|src/services/provision-app-review-account\.test\.ts|src/scripts/provision-app-review-account\.ts|tsconfig\.app-review\.json|\.github/workflows/app-review-account\.yml)$'
           unexpected="$(git diff --name-only origin/main...HEAD | grep -Ev "$allowed|$review_allowed" || true)"
           test -z "$unexpected"
+          fi
 
           grep -q 'signSessionBoundAuthToken' src/routes/auth.routes.ts
           grep -q 'signSessionBoundAuthToken' src/auth/mfa-login.routes.ts

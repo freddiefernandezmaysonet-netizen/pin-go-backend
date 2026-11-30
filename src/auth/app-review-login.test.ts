@@ -21,6 +21,7 @@ test("review login keeps password checks and ordinary MFA, and fails closed", as
     PINGO_APP_REVIEW_EXPIRES_AT: new Date(Date.now() + 86400000).toISOString() };
   const sessions: any[] = []; const events: any[] = []; let challenges = 0; let isolated = true; let auditFails = false;
   const db: any = {
+    hotelSetup: { count: async () => 0 },
     dashboardUser: { findUnique: async ({ where }: any) => users.find(u => u.email === where.email), update: async () => ({}) },
     organization: { findFirst: async () => isolated ? { id: "review-org" } : null },
     authSession: { create: async ({ data }: any) => { const row = { ...data, id: `session-${sessions.length}` }; sessions.push(row); return row; } },
