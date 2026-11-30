@@ -1,0 +1,246 @@
+{
+  "verifiedAt": "2026-11-30T17:44:32.110Z",
+  "sandboxAccountId": "acct_1UhXziRVjquDKbe3",
+  "livemode": false,
+  "frozenProductCommit": "ae6fd907b03b7128271d217c325da71c23596d69",
+  "stripeSdkVersion": "14.25.0",
+  "apiVersion": "2023-10-16",
+  "configOverride": "harness-only test config for the temporary claimable sandbox and proxy transport",
+  "productionKeyPrefixGateTested": false,
+  "productionCommonClientModuleTested": false,
+  "fiscalCertification": false,
+  "taxMode": "NONE",
+  "authenticatedDashboardRoutesTested": false,
+  "portalBrowserReviewAutomated": false,
+  "realLegacyStripeSubscriptionTested": false,
+  "legacyEvidence": "unchanged local sentinel, including timestamps and entitlements",
+  "customerId": "cus_Vj0PNWQDFyf6px",
+  "checkoutSessionId": "cs_test_b04gox8Aa7zh4ascNyrQOnF0wOxlG791unqU0YTI4DCho5My1PBspWvASG",
+  "subscriptionId": "sub_1UhYQ1RVjquDKbe3LEVOLIDS",
+  "invoiceId": "in_1UhYQ1RVjquDKbe3ORE22SqV",
+  "paymentIntentId": "pi_3UhYQ2RVjquDKbe31Y8XIRa2",
+  "offerId": "cmx3jludt000epb3emab7aij6",
+  "offerHash": "50c20344d648e8dfe205d70f537caf7b67993746fb1e635dd3c9d4ba50fdbf16",
+  "acceptedOfferVersion": 3,
+  "currency": "usd",
+  "recurringAmountMinor": 600,
+  "initialAmountMinor": 700,
+  "paidEventIds": [
+    "evt_1UhYQ5RVjquDKbe3UzV6mcut",
+    "evt_1UhYQ5RVjquDKbe3f4GFt9R1"
+  ],
+  "operationalRows": {
+    "Property": 0,
+    "Lock": 0,
+    "Reservation": 0,
+    "AccessGrant": 0,
+    "NfcCard": 0,
+    "NfcAssignment": 0,
+    "PmsConnection": 0,
+    "OtaChannelConnection": 0,
+    "OtaConnectionSession": 0,
+    "DistributionProperty": 0,
+    "OrganizationInvitation": 0,
+    "PendingSignup": 0,
+    "TTLockAuth": 0,
+    "PropertyDevice": 0,
+    "MobileAccessCredential": 0,
+    "MessageLog": 0
+  },
+  "hotelStatus": "PENDING_CONNECTIONS",
+  "unrelatedIntegrationCalls": [],
+  "runId": "519e038e-0356-4c2e-88cd-bb1bdefbb77b",
+  "checks": {
+    "checkoutRetry": true,
+    "signedPaidWebhooks": true,
+    "providerObjects": true,
+    "invariants": true,
+    "duplicateWebhook": true,
+    "postPaymentRetryBlocked": true,
+    "portal": true
+  },
+  "complete": true,
+  "providerCalls": [
+    {
+      "operation": "accounts.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:42:53.856Z",
+      "elapsedMs": 3863,
+      "requestId": "req_lncxoAUhff82VG"
+    },
+    {
+      "operation": "subscriptions.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:17.827Z",
+      "elapsedMs": 4561,
+      "requestId": "req_bu1vzGNTp0vsm0"
+    },
+    {
+      "operation": "checkout.sessions.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:22.393Z",
+      "elapsedMs": 3894,
+      "requestId": "req_NUWrQ8p3DHxnj7"
+    },
+    {
+      "operation": "checkout.sessions.listLineItems",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:26.287Z",
+      "elapsedMs": 3859,
+      "requestId": "req_QzgnVrR6nv8qS1"
+    },
+    {
+      "operation": "invoices.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:30.158Z",
+      "elapsedMs": 4361,
+      "requestId": "req_OXw01Tpjkdv5q0"
+    },
+    {
+      "operation": "subscriptions.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:47.450Z",
+      "elapsedMs": 3988,
+      "requestId": "req_Oma16MiZtqS4bk"
+    },
+    {
+      "operation": "checkout.sessions.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:51.443Z",
+      "elapsedMs": 3713,
+      "requestId": "req_17uKuhsExzWLAk"
+    },
+    {
+      "operation": "checkout.sessions.listLineItems",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:55.156Z",
+      "elapsedMs": 4690,
+      "requestId": "req_xsT7b0OW1qus47"
+    },
+    {
+      "operation": "invoices.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:43:59.853Z",
+      "elapsedMs": 4486,
+      "requestId": "req_ZwGRTfyzGJI5ns"
+    },
+    {
+      "operation": "checkout.sessions.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:09.426Z",
+      "elapsedMs": 5754,
+      "requestId": "req_7uKNgGKNA7WKUI"
+    },
+    {
+      "operation": "subscriptions.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:15.180Z",
+      "elapsedMs": 4141,
+      "requestId": "req_jD0ASyBIqvpoRS"
+    },
+    {
+      "operation": "invoices.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:19.321Z",
+      "elapsedMs": 4516,
+      "requestId": "req_YojfyErzjS8hUJ"
+    },
+    {
+      "operation": "checkout.sessions.listLineItems",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:23.837Z",
+      "elapsedMs": 3860,
+      "requestId": "req_3pRH7LftYij5iL"
+    },
+    {
+      "operation": "checkout.sessions.list",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:27.698Z",
+      "elapsedMs": 4274,
+      "requestId": "req_IQGBr39Nn75tKS"
+    },
+    {
+      "operation": "subscriptions.list",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:27.698Z",
+      "elapsedMs": 4308,
+      "requestId": "req_rpm4HpZu9aByl0"
+    },
+    {
+      "operation": "invoices.list",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:27.698Z",
+      "elapsedMs": 4339,
+      "requestId": "req_mShIWFOtUqcp1D"
+    },
+    {
+      "operation": "checkout.sessions.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:32.161Z",
+      "elapsedMs": 4199,
+      "requestId": "req_FWjLF5JK7X0wLx"
+    },
+    {
+      "operation": "billingPortal.configurations.retrieve",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:52.000Z",
+      "elapsedMs": 4607,
+      "requestId": "req_CByDNcXfua2IBi"
+    },
+    {
+      "operation": "billingPortal.sessions.create",
+      "succeeded": true,
+      "startedAt": "2026-11-30T17:44:56.608Z",
+      "elapsedMs": 4757,
+      "requestId": "req_Bgl8D03hCmEUcK"
+    }
+  ],
+  "verifiedEvents": [
+    {
+      "id": "evt_1UhYQ5RVjquDKbe3UzV6mcut",
+      "type": "checkout.session.completed",
+      "receivedAt": "2026-11-30T17:31:17.328Z"
+    },
+    {
+      "id": "evt_1UhYQ5RVjquDKbe3f4GFt9R1",
+      "type": "invoice.paid",
+      "receivedAt": "2026-11-30T17:44:32.135Z"
+    },
+    {
+      "id": "evt_1UhYQ5RVjquDKbe3L8MDpJnK",
+      "type": "customer.subscription.updated",
+      "receivedAt": "2026-11-30T17:43:47.431Z"
+    },
+    {
+      "id": "evt_1UhYQ5RVjquDKbe378TirL0R",
+      "type": "customer.subscription.created",
+      "receivedAt": "2026-11-30T17:31:17.744Z"
+    }
+  ],
+  "browserReview": {
+    "portalReviewed": true,
+    "sandboxLabelVisible": true,
+    "recurringAmountMinor": 600,
+    "invoicePaidAmountMinor": 700,
+    "nextBillingDateDisplayed": "2026-12-30",
+    "paymentMethodUpdateControlVisible": true,
+    "subscriptionChangeOrCancellationControlVisible": false,
+    "localCheckoutReturnPageVerified": false
+  },
+  "initialDeliveryFindings": {
+    "simultaneousEvents": 4,
+    "cliHttpTimeouts": 3,
+    "initialLedgerFailures": [
+      "evt_1UhYQ5RVjquDKbe3f4GFt9R1",
+      "evt_1UhYQ5RVjquDKbe3L8MDpJnK"
+    ],
+    "originalErrorCode": "UNKNOWN_OLD_MESSAGE_ONLY",
+    "inferredCause": "Bounded reconciliation compare-and-swap retries under concurrency; not proven by original logs.",
+    "recovery": "Official Stripe resend of the same two events, sequentially, followed by real signed processing.",
+    "manualBillingReconciliationUsed": false,
+    "newCheckoutCreatedForRecovery": false,
+    "finalObservedLedgerEntriesProcessed": 4,
+    "finalObservedLedgerErrors": 0
+  },
+  "productionReadinessApproved": false
+}
