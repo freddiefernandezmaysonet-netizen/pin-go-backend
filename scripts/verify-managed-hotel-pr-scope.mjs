@@ -62,6 +62,7 @@ export const INTEGRATION_HASHES = Object.freeze({
   '.github/workflows/enterprise-auth-e8a-session-binding-shadow.yml': 'f45e38ae732e73d778c8eea3f6729c681cbfac878b63f6fcbe224ad698dcb914',
   '.github/workflows/enterprise-auth-e8b-session-enforcement.yml': 'ab69b0ba9a51bb03cdb3c03b4a73c90932358678ffd29aa7a4b8ded678d82b94',
   '.github/workflows/ota-airbnb-listing-discovery.yml': '94789041dc395018598b4b07ea7b7bb222ac0d68f401a4ef9bd7836666a8c50c',
+  '.github/workflows/ota-initial-distribution-enablement.yml': 'b5c67b221b3cef39620abb707d1c771daca1e901b60a00a02d669c2c91941248',
   '.github/workflows/sales-voice-main-integration-certification.yml': 'bee5640cdc4094be8dba0743dbc08c233b3b949c7f3961a75e31bf03194f75fc',
   '.github/workflows/sales-voice-recovery-lease-certification.yml': '76cb7d49c9df6f8bb7ea4acef4b39fb708aa3f504b5db9f8c317e8542358e4c9',
   '.github/workflows/sales-voice-live-sip-mount-v1.yml': '634d9728896aa6934a5f7c4bd66cec6e6f7bc82bdb0d7c18b54b2891954a075a',
@@ -191,7 +192,7 @@ function batchBlobs(raw, objectIds) {
 
 /**
  * Compare the actual filesystem with EVERY tracked candidate blob, including
- * protected files outside the 44-file delta. Git's index flags can hide edits
+ * protected files outside the declared delta. Git's index flags can hide edits
  * from diff, so neither diff nor index metadata is evidence for this check.
  * The git adapter accepts a final Buffer as standard input for --batch.
  */

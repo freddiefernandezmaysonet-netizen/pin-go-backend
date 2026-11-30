@@ -38,8 +38,8 @@ function fixture() {
 
 test('exact reviewed product and pinned corrections/workflows pass', () => {
   assert.equal(Object.keys(REVIEWED_CHANGES).length, 29);
-  assert.equal(Object.keys(INTEGRATION_HASHES).length, 13);
-  assert.equal(EXPECTED_PATHS.length, 44);
+  assert.equal(Object.keys(INTEGRATION_HASHES).length, 14);
+  assert.equal(EXPECTED_PATHS.length, 45);
   verifySnapshot(fixture());
 });
 
@@ -114,12 +114,16 @@ test('all correction and full-workflow fingerprints reject edits, including cont
     input.candidateFiles.set(path, Buffer.concat([input.candidateFiles.get(path), Buffer.from('\n# unreviewed')]));
     assert.throws(() => verifySnapshot(input), /Reviewed integration content changed/);
   }
-  const input = fixture();
-  const path = '.github/workflows/enterprise-auth-e8b-session-enforcement.yml';
-  input.candidateFiles.set(path, Buffer.from(input.candidateFiles.get(path).toString().replace(
-    'node scripts/verify-managed-hotel-pr-scope.mjs', 'true # disabled verifier',
-  )));
-  assert.throws(() => verifySnapshot(input), /Reviewed integration content changed/);
+  for (const path of [
+    '.github/workflows/enterprise-auth-e8b-session-enforcement.yml',
+    '.github/workflows/ota-initial-distribution-enablement.yml',
+  ]) {
+    const input = fixture();
+    input.candidateFiles.set(path, Buffer.from(input.candidateFiles.get(path).toString().replace(
+      'node scripts/verify-managed-hotel-pr-scope.mjs', 'true # disabled verifier',
+    )));
+    assert.throws(() => verifySnapshot(input), /Reviewed integration content changed/);
+  }
 });
 
 test('symlinks, executable modes, submodules and missing tree entries fail', () => {
