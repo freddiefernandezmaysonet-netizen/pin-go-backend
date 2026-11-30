@@ -7,6 +7,7 @@ import {
   searchHotelSetupOrganizations, submitHotelSetupStructure, updateHotelSetup,
   type HotelSetupActor,
 } from "../services/hotel-setup.service.js";
+import { createHotelOwnerInvitation, getHotelOwnerAccess, revokeHotelOwnerInvitation } from "../services/hotel-owner-access.service.js";
 
 const BASE = "/api/internal/admin/hotel-setups";
 
@@ -69,5 +70,14 @@ export function buildAdminHotelSetupRouter(db: PrismaClient) {
   router.post(`${BASE}/:id/submit-structure`, requireTrustedReviewMutationOrigin, wrap(async req => ({ body: {
     item: await submitHotelSetupStructure(db, actor(req), String(req.params.id ?? ""), req.body),
   } })));
+  router.get(`${BASE}/:id/owner-access`, wrap(async req => ({ body: {
+    access: await getHotelOwnerAccess(db, actor(req), String(req.params.id ?? "")),
+  } })));
+  router.post(`${BASE}/:id/owner-invitations`, requireTrustedReviewMutationOrigin, wrap(async req => ({
+    status: 201, body: await createHotelOwnerInvitation(db, actor(req), String(req.params.id ?? ""), req.body),
+  })));
+  router.post(`${BASE}/:id/owner-invitations/:invitationId/revoke`, requireTrustedReviewMutationOrigin, wrap(async req => ({
+    body: await revokeHotelOwnerInvitation(db, actor(req), String(req.params.id ?? ""), String(req.params.invitationId ?? ""), req.body),
+  })));
   return router;
 }

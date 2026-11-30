@@ -171,6 +171,18 @@ test("router exposes only public inspection and acceptance", () => {
   ]);
 });
 
+test("acceptance concurrency conflicts return retryable 503 without internal details or a session", async () => {
+  await withPrismaStubs({
+    invitationFindUnique: async () => openInvitation(),
+    transaction: async () => { throw { code: "P2034", message: "private database conflict details" }; },
+  }, async () => {
+    const response = await requestRoute({ token: TOKEN, fullName: "Elena Rivera", password: "Secure!Pass2026" });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("set-cookie"), null);
+    assert.deepEqual(await response.json(), { ok: false, error: "ORGANIZATION_INVITATION_RETRY_REQUIRED" });
+  });
+});
+
 test("public inspection returns only safe invitation context", async () => {
   let invitationQuery: unknown;
 

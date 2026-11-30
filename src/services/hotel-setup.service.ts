@@ -20,7 +20,7 @@ const detailInclude = {
 } satisfies Prisma.HotelSetupInclude;
 type SetupRecord = Prisma.HotelSetupGetPayload<{ include: typeof detailInclude }>;
 
-async function requireActivePlatformAdmin(db: Db, actor: HotelSetupActor) {
+export async function requireActivePlatformAdmin(db: Db, actor: HotelSetupActor) {
   if (!actor?.id || actor.role !== "PLATFORM_ADMIN") {
     throw new HotelSetupError(403, "PLATFORM_ADMIN_REQUIRED", "Se requiere un administrador de Pin&Go.");
   }
@@ -33,7 +33,7 @@ async function requireActivePlatformAdmin(db: Db, actor: HotelSetupActor) {
   return { id: current.id, name: (current.fullName || current.email || current.id).slice(0, 320) };
 }
 
-function structureOf(row: SetupRecord): HotelSetupStructure {
+export function structureOf(row: SetupRecord): HotelSetupStructure {
   return {
     profile: {
       name: row.name, address1: row.address1, city: row.city, region: row.region,
@@ -46,7 +46,7 @@ function structureOf(row: SetupRecord): HotelSetupStructure {
   };
 }
 
-function itemOf(row: SetupRecord) {
+export function itemOf(row: SetupRecord) {
   const structure = structureOf(row);
   return {
     id: row.id, organization: row.organization, ...structure,
@@ -55,7 +55,7 @@ function itemOf(row: SetupRecord) {
   };
 }
 
-async function readRecord(db: Db, id: string): Promise<SetupRecord> {
+export async function readRecord(db: Db, id: string): Promise<SetupRecord> {
   const row = await db.hotelSetup.findUnique({ where: { id }, include: detailInclude });
   if (!row) throw new HotelSetupError(404, "HOTEL_SETUP_NOT_FOUND", "No se encontró el borrador del hotel.");
   return row;
@@ -151,13 +151,21 @@ export async function updateHotelSetup(db: PrismaClient, actor: HotelSetupActor,
   const id = hotelSetupText(rawId, "id", 128), input = parseHotelSetupUpdate(raw);
   return db.$transaction(async tx => {
     const manager = await requireActivePlatformAdmin(tx, actor);
-    await readRecord(tx, id);
+    const previous = await readRecord(tx, id);
     const updated = await tx.hotelSetup.updateMany({
       where: { id, version: input.version }, data: {
         ...input.profile, status: "PREPARING", version: { increment: 1 }, updatedByUserId: manager.id,
       },
     });
     if (updated.count !== 1) conflict();
+    if (previous.ownerEmail !== input.profile.ownerEmail) {
+      // A contact edit invalidates only unaccepted invitations originating from
+      // this hotel. Existing accounts keep their identity, role and credentials.
+      await tx.organizationInvitation.updateMany({
+        where: { hotelSetupId: id, acceptedAt: null, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
     await replaceStructure(tx, id, input);
     await tx.hotelSetupActivity.create({ data: {
       hotelSetupId: id, version: input.version + 1, action: "UPDATED", actorUserId: manager.id, actorName: manager.name,

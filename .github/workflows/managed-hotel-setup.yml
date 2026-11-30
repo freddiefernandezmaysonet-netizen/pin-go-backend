@@ -7,10 +7,24 @@ on:
       - "prisma/*.prisma"
       - "prisma.config.ts"
       - "prisma/migrations/20261130140000_managed_hotel_setup/**"
+      - "prisma/migrations/20261130160000_hotel_owner_access/**"
       - "src/services/hotel-setup*"
+      - "src/services/hotel-owner-access*"
+      - "src/services/hotel-workspace*"
+      - "src/services/branding/organization-invitation*"
       - "src/routes/admin.hotel-setups*"
+      - "src/routes/hotel-owner-access*"
+      - "src/routes/dashboard.hotels*"
+      - "src/routes/public.organization-invitation*"
+      - "src/routes/admin.branding.routes.ts"
+      - "src/routes/admin.branding.routes.test.ts"
+      - "src/routes/auth.routes.ts"
+      - "src/auth/mfa-login.routes.ts"
+      - "src/auth/app-review-login.test.ts"
+      - "src/auth/mobile-trusted-device.http.test.ts"
       - "src/server.ts"
       - "tests/managed-hotel-setup.database.test.ts"
+      - "tests/managed-hotel-owner-access.database.test.ts"
       - "tsconfig.hotel-setups.json"
       - "package.json"
       - "package-lock.json"
@@ -53,7 +67,7 @@ jobs:
         run: |
           ./node_modules/.bin/prisma validate
           ./node_modules/.bin/prisma generate
-      - name: Verify initial migration or initialize current schema for later runtime checks
+      - name: Verify additive hotel migrations over the complete base schema
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -61,21 +75,36 @@ jobs:
           git archive "$BASE_SHA" prisma | tar -x -C "$RUNNER_TEMP/hotel-setup-base"
           # Load every schema file. Existing externally managed auth tables and
           # enums retain the exclusions declared by prisma.config.ts.
-          if grep -Eq '^model[[:space:]]+HotelSetup[[:space:]]*[{]' "$RUNNER_TEMP/hotel-setup-base/prisma/"*.prisma; then
-            echo "Hotel setup already exists on the base branch: initialize the current schema for runtime tests."
+          python3 - "$RUNNER_TEMP/hotel-setup-base/prisma" <<'PY' > "$RUNNER_TEMP/hotel-migrations.txt"
+          import pathlib, re, sys
+          baseline = '\n'.join(path.read_text() for path in pathlib.Path(sys.argv[1]).glob('*.prisma'))
+          if not re.search(r'^model\s+HotelSetup\s*\{', baseline, re.M):
+              print('prisma/migrations/20261130140000_managed_hotel_setup/migration.sql')
+          invitations = re.search(r'^model\s+OrganizationInvitation\s*\{(.*?)^\}', baseline, re.M | re.S)
+          if not invitations or not re.search(r'^\s+hotelSetupId\s', invitations.group(1), re.M):
+              print('prisma/migrations/20261130160000_hotel_owner_access/migration.sql')
+          PY
+          if [ ! -s "$RUNNER_TEMP/hotel-migrations.txt" ]; then
+            echo "Both hotel migrations already exist on the base branch: initialize current schema for runtime tests."
             ./node_modules/.bin/prisma db push --schema prisma --skip-generate
           else
-            echo "Initial hotel setup feature: apply the exact additive migration over the complete base schema directory."
             ./node_modules/.bin/prisma db push --schema "$RUNNER_TEMP/hotel-setup-base/prisma" --skip-generate
-            ./node_modules/.bin/prisma db execute --schema prisma --file prisma/migrations/20261130140000_managed_hotel_setup/migration.sql
+            while IFS= read -r migration; do
+              ./node_modules/.bin/prisma db execute --schema prisma --file "$migration"
+            done < "$RUNNER_TEMP/hotel-migrations.txt"
             ./node_modules/.bin/prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma --exit-code
           fi
       - name: Verify policy, protected routes and focused types
         run: |
           npm run test:hotel-setups
           npm run typecheck:hotel-setups
-          ./node_modules/.bin/tsc --noEmit --strict --skipLibCheck --esModuleInterop --module ESNext --moduleResolution Bundler --target ES2022 tests/managed-hotel-setup.database.test.ts
+          ./node_modules/.bin/tsc -p tsconfig.enterprise-auth-e7.json
+          npm run test:organization-invitation
+          npm run test:public-organization-invitation-routes
+          CI=true NODE_ENV=test node --import tsx --test src/routes/admin.branding.routes.test.ts
+          node --import tsx --test src/auth/app-review-login.test.ts src/auth/mobile-trusted-device.http.test.ts src/auth/enterprise-auth-e7.test.ts
+          ./node_modules/.bin/tsc --noEmit --strict --skipLibCheck --esModuleInterop --module ESNext --moduleResolution Bundler --target ES2022 tests/managed-hotel-setup.database.test.ts tests/managed-hotel-owner-access.database.test.ts
       - name: Verify real transactions, tenant boundaries and concurrent edits
-        run: node --import tsx --test tests/managed-hotel-setup.database.test.ts
+        run: node --import tsx --test --test-concurrency=1 tests/managed-hotel-setup.database.test.ts tests/managed-hotel-owner-access.database.test.ts
       - name: Verify API entry point bundles
         run: node --input-type=module -e "import {build} from 'esbuild'; await build({entryPoints:['src/server.ts'],bundle:true,platform:'node',format:'esm',packages:'external',outfile:'/tmp/hotel-setup-server.mjs'});"

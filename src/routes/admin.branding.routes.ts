@@ -289,6 +289,8 @@ function errorStatus(error: unknown): number {
       ? error.code
       : "";
 
+  if (code === "ORGANIZATION_INVITATION_RETRY_REQUIRED") return 503;
+
   if (
     code.includes("ACTOR_NOT_FOUND") ||
     code.includes("ACTOR_INACTIVE")

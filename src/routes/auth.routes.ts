@@ -1,4 +1,5 @@
 import { createAppReviewSession } from "../auth/app-review-access.js";
+import { getHotelWorkspaceContext, type HotelWorkspaceContext } from "../services/hotel-workspace.service.js";
 import { selectHostSessionPolicy, hostCredentialLifetimeSeconds, hostCredentialNeedsRenewal, isRollingHostPolicy } from "../auth/host-session.policy.js";
 import { Router } from "express";
 import { PrismaClient } from "@prisma/client";
@@ -61,6 +62,7 @@ function readE6Environment(): E7Environment {
 // LOGIN
 // =======================
 authRouter.post("/auth/login", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const email = String(req.body?.email ?? "").trim().toLowerCase();
     const password = String(req.body?.password ?? "");
@@ -105,6 +107,15 @@ authRouter.post("/auth/login", async (req, res) => {
     if (user.role === "CLEANER") {
       const staff = await prisma.staffMember.findFirst({ where: { dashboardUserId: user.id, organizationId: user.organizationId, isActive: true }, select: { id: true } });
       if (!staff) return res.status(403).json({ error: "CLEANER_IDENTITY_REQUIRED" });
+    }
+
+    // Resolve navigation before creating any session or MFA challenge. A
+    // missing workspace lookup must not send a hotel owner into onboarding.
+    let hotelWorkspace: HotelWorkspaceContext | null;
+    try {
+      hotelWorkspace = await getHotelWorkspaceContext(prisma, { orgId: user.organizationId, role: user.role });
+    } catch {
+      return res.status(503).json({ error: "HOTEL_WORKSPACE_UNAVAILABLE" });
     }
 
     const trustedDeviceToken = loginTrustedDeviceToken(req);
@@ -257,6 +268,7 @@ authRouter.post("/auth/login", async (req, res) => {
         role: user.role,
         organizationName: user.organization?.name ?? null,
         organizationSlug: user.organization?.slug ?? null,
+        ...(hotelWorkspace ? { hotelWorkspace } : {}),
       },
     });
   } catch (e) {
@@ -303,18 +315,24 @@ authRouter.post("/auth/logout", async (req, res) => {
 // ME (SESSION CHECK)
 // =======================
 authRouter.get("/auth/me", requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const user = (req as any).user as AuthenticatedUser;
-
-  return res.json({
-    user: {
-      id: user.id,
-      email: user.email,
-      orgId: user.orgId,
-      role: user.role,
-      organizationName: user.organizationName ?? null,
-      organizationSlug: user.organizationSlug ?? null,
-    },
-  });
+  try {
+    const hotelWorkspace = await getHotelWorkspaceContext(prisma, { orgId: user.orgId, role: user.role });
+    return res.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        orgId: user.orgId,
+        role: user.role,
+        organizationName: user.organizationName ?? null,
+        organizationSlug: user.organizationSlug ?? null,
+        ...(hotelWorkspace ? { hotelWorkspace } : {}),
+      },
+    });
+  } catch {
+    return res.status(503).json({ error: "HOTEL_WORKSPACE_UNAVAILABLE" });
+  }
 });
 
 // =======================

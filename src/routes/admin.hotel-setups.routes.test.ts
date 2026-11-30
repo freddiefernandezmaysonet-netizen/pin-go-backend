@@ -94,7 +94,7 @@ test("prefix parser accepts bounded large plans and emits a controlled 413 above
   assert.equal(oversized.body.error, "HOTEL_SETUP_PAYLOAD_TOO_LARGE");
 });
 
-test("no activation or invitation route exists and unknown update fields cannot change organization", async () => {
+test("unknown commands and fields cannot activate a hotel or change its organization", async () => {
   assert.equal((await request(`${BASE}/setup/activate`, { role: "PLATFORM_ADMIN", method: "POST", body: {} })).status, 404);
   assert.equal((await request(`${BASE}/setup/invite`, { role: "PLATFORM_ADMIN", method: "POST", body: {} })).status, 404);
   const result = await request(`${BASE}/setup`, { role: "PLATFORM_ADMIN", method: "PUT", body: { organizationId: "other" } });

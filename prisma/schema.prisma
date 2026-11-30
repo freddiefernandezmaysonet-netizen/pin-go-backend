@@ -212,6 +212,7 @@ model BrandDomain {
 model OrganizationInvitation {
   id              String            @id @default(cuid())
   organizationId  String
+  hotelSetupId    String?
   email           String            @db.VarChar(320)
   role            DashboardUserRole @default(ORG_ADMIN)
   tokenHash       String            @unique
@@ -223,6 +224,7 @@ model OrganizationInvitation {
   createdAt       DateTime          @default(now())
 
   organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  hotelSetup   HotelSetup?     @relation(fields: [organizationId, hotelSetupId], references: [organizationId, id], onDelete: Restrict)
   createdBy    DashboardUser? @relation("OrganizationInvitationCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   acceptedUser DashboardUser? @relation("OrganizationInvitationAcceptedBy", fields: [acceptedUserId], references: [id], onDelete: SetNull)
 
@@ -230,6 +232,7 @@ model OrganizationInvitation {
   @@index([expiresAt])
   @@index([createdByUserId])
   @@index([acceptedUserId])
+  @@index([hotelSetupId, createdAt])
 }
 
 // Internal planning only. These records never represent live inventory or access.
@@ -242,6 +245,8 @@ enum HotelSetupActivityAction {
   CREATED
   UPDATED
   STRUCTURE_SUBMITTED
+  OWNER_INVITATION_CREATED
+  OWNER_INVITATION_REVOKED
 }
 
 model HotelSetup {
@@ -273,7 +278,9 @@ model HotelSetup {
   categories   HotelSetupCategory[]
   rooms        HotelSetupRoom[]
   activity     HotelSetupActivity[]
+  ownerInvitations OrganizationInvitation[]
 
+  @@unique([organizationId, id])
   @@index([organizationId, createdAt])
   @@index([createdAt, id])
 }
