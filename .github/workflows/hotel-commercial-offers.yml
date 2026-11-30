@@ -1,0 +1,108 @@
+name: Hotel Commercial Offers
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hotel-commercial-offers.yml'
+      - 'prisma/*.prisma'
+      - 'prisma/migrations/20261130180000_hotel_commercial_offers/**'
+      - 'src/services/hotel-commercial*'
+      - 'src/routes/*hotel-commercial*'
+      - 'src/webhooks/stripe.webhook.ts'
+      - 'src/server.ts'
+      - 'tests/hotel-commercial*'
+      - 'scripts/verify-hotel-commercial-migration.mjs'
+      - 'tsconfig.hotel-commercial.json'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_hotel_setup_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_hotel_setup_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_setup_test
+      HOTEL_COMMERCIAL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_setup_test
+      HOTEL_SETUP_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_setup_test
+      CI: 'true'
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate complete schema and generate client
+        run: |
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+      - name: Verify additive migration over reviewed hotel release
+        run: node scripts/verify-hotel-commercial-migration.mjs
+      - name: Verify hotel commercial policy and provider behavior
+        run: npm run test:hotel-commercial
+      - name: Verify commercial types
+        run: npm run typecheck:hotel-commercial
+      - name: Verify persisted ownership, offers, retries and legacy billing isolation
+        run: node --import tsx --test --test-concurrency=1 tests/hotel-commercial*.test.ts
+      - name: Preserve hotel invitations and property payment behavior
+        run: |
+          npm run test:hotel-setups
+          npm run typecheck:hotel-setups
+          node --import tsx --test --test-concurrency=1 tests/managed-hotel-setup.database.test.ts tests/managed-hotel-owner-access.database.test.ts
+          node --import tsx --test src/services/subscription-grace.service.test.ts src/services/stripe-financial-event-ledger.service.test.ts src/services/stripe-financial-event-ledger.webhook.contract.test.ts src/services/stripe-connect-isolation-v2.service.test.ts src/webhooks/stripe-direct-charge-dispute.contract.test.ts src/contracts/channex-certified-core.freeze.test.ts
+      - name: Verify API entry point bundles
+        run: node --input-type=module -e "import {build} from 'esbuild'; await build({entryPoints:['src/server.ts'],bundle:true,platform:'node',format:'esm',packages:'external',outfile:'/tmp/hotel-commercial-server.mjs'});"
+
+  migration-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_hotel_commercial_history_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_hotel_commercial_history_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_commercial_history_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify full production migration order on a fresh database
+        run: |
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma migrate deploy --schema ./prisma
+          ./node_modules/.bin/prisma migrate status --schema ./prisma

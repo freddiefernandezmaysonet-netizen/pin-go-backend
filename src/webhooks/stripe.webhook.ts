@@ -29,6 +29,7 @@ import {
 import { syncStripeDirectChargeDispute } from "../services/stripe-direct-charge-dispute.service";
 import { reconcileDamageCasePaymentIntent } from "../services/damage-case-payment-webhook.service.js";
 import { syncDamageCaseMissionControlSafely } from "../services/damage-case-mission-control.service.js";
+import { handleHotelCommercialStripeEvent, isHotelCommercialSubscription } from "../services/hotel-commercial-stripe.service.js";
 
 const prisma = new PrismaClient();
 
@@ -105,6 +106,14 @@ export function registerStripeWebhook(app: Express) {
       }
 
       try {
+        // Hotel contracts are independent of the organization's legacy plan.
+        // Dispatch only after signature verification and the financial ledger.
+        const hotelResult = await handleHotelCommercialStripeEvent(prisma, event, { stripe });
+        if (hotelResult.handled) {
+          if (ledgerClaim.tracked) await markStripeFinancialEventProcessed(prisma, event.id);
+          return res.json({ received: true, type: event.type, hotelBilling: true });
+        }
+
         // Mantener sync existente de Tuya sin romper nada
         try {
           await syncTuyaEntitlementFromStripeEvent(prisma, event);
@@ -527,6 +536,10 @@ async function safeSyncBySubscriptionId(
   const fullSub = await stripe.subscriptions.retrieve(subscriptionId, {
     expand: ["items.data.price"],
   });
+
+  // A shared Customer must never cause a hotel subscription to replace the
+  // single legacy Subscription row or change property/lock entitlements.
+  if (await isHotelCommercialSubscription(prisma, fullSub)) return;
 
   const lockPriceId = String(process.env.STRIPE_PRICE_LOCK_MONTHLY ?? "").trim();
   const smartPriceId = String(process.env.STRIPE_PRICE_SMART_PROPERTY ?? "").trim();

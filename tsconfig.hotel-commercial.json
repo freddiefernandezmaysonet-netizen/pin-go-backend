@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.hotel-setups.json",
+  "include": [
+    "src/services/hotel-commercial*.ts",
+    "src/routes/*hotel-commercial*.ts",
+    "tests/hotel-commercial*.test.ts"
+  ]
+}

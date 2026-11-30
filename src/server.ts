@@ -96,6 +96,7 @@ import { adminDemoRouter } from "./routes/admin.demo.routes";
 import { adminBrandingRouter } from "./routes/admin.branding.routes";
 import { buildAdminHotelSetupRouter, buildHotelSetupBodyParser } from "./routes/admin.hotel-setups.routes.js";
 import { buildDashboardHotelsRouter } from "./routes/dashboard.hotels.routes.js";
+import { buildAdminHotelCommercialRouter, buildDashboardHotelCommercialRouter } from "./routes/hotel-commercial.routes.js";
 import { organizationBrandingRouter } from "./routes/organization.branding.routes";
 import { signupSuccessRouter } from "./routes/public.signup.success.routes";
 import { publicOrganizationInvitationRouter } from "./routes/public.organization-invitation.routes";
@@ -347,6 +348,8 @@ app.use("/api/internal", adminFinancialRoutes);
 app.use(adminBrandingRouter);
 app.use(buildAdminHotelSetupRouter(prisma));
 app.use(buildDashboardHotelsRouter(prisma));
+app.use(buildAdminHotelCommercialRouter(prisma));
+app.use(buildDashboardHotelCommercialRouter(prisma));
 app.use(organizationBrandingRouter);
 
 if (process.env.NODE_ENV !== "production") {

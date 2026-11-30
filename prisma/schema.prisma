@@ -45,6 +45,7 @@ model Organization {
   brandProfile            BrandProfile?
   organizationInvitations OrganizationInvitation[]
   hotelSetups              HotelSetup[]
+  hotelBillingCustomerProvisioning HotelBillingCustomerProvisioning?
   propertyReviews               PropertyReview[]
   propertyReviewInvitations     PropertyReviewInvitation[]
   propertyReviewModerationCases PropertyReviewModerationCase[]
@@ -279,6 +280,9 @@ model HotelSetup {
   rooms        HotelSetupRoom[]
   activity     HotelSetupActivity[]
   ownerInvitations OrganizationInvitation[]
+  commercialOffers HotelCommercialOffer[]
+  billingContract HotelBillingContract?
+  commercialCommands HotelCommercialCommand[]
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt])
@@ -332,6 +336,189 @@ model HotelSetupActivity {
   actor      DashboardUser @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
 
   @@unique([hotelSetupId, version])
+}
+
+enum HotelCommercialOfferStatus {
+  DRAFT
+  PUBLISHED
+  ACCEPTED
+  WITHDRAWN
+  SUPERSEDED
+}
+
+enum HotelCommercialInterval {
+  MONTH
+  YEAR
+}
+
+enum HotelCommercialPricingModel {
+  FIXED
+  BASE_PLUS_ROOMS
+}
+
+enum HotelCommercialTaxMode {
+  UNCONFIRMED
+  NONE
+  AUTOMATIC
+}
+
+enum HotelCommercialTaxBehavior {
+  EXCLUSIVE
+  INCLUSIVE
+}
+
+enum HotelBillingContractStatus {
+  AWAITING_PAYMENT
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  REQUIRES_REVIEW
+}
+
+enum HotelCheckoutAttemptStatus {
+  CREATING
+  OPEN
+  COMPLETED
+  EXPIRED
+  REQUIRES_RECONCILIATION
+}
+
+// Commercial preparation is independent from hotel structure and legacy plans.
+// Published values are immutable; accepted amendments require a separate flow.
+model HotelCommercialOffer {
+  id String @id @default(cuid())
+  organizationId String
+  hotelSetupId String
+  revision Int
+  version Int @default(1)
+  status HotelCommercialOfferStatus @default(DRAFT)
+  currency String @default("USD") @db.VarChar(3)
+  interval HotelCommercialInterval
+  pricingModel HotelCommercialPricingModel
+  fixedAmountMinor Int
+  baseAmountMinor Int
+  roomUnitAmountMinor Int
+  roomAllowance Int
+  recurringDiscountMinor Int
+  services Json
+  oneTimeCharges Json
+  termsText String @db.VarChar(12000)
+  validFrom DateTime?
+  expiresAt DateTime?
+  taxMode HotelCommercialTaxMode @default(UNCONFIRMED)
+  taxBehavior HotelCommercialTaxBehavior @default(EXCLUSIVE)
+  snapshotHash String? @db.VarChar(64)
+  recurringSubtotalMinor Int
+  recurringAmountMinor Int
+  oneTimeTotalMinor Int
+  initialSubtotalMinor Int
+  createdByUserId String
+  updatedByUserId String
+  publishedByUserId String?
+  acceptedByUserId String?
+  acceptedAt DateTime?
+  publishedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  hotelSetup HotelSetup @relation(fields: [organizationId, hotelSetupId], references: [organizationId, id], onDelete: Restrict)
+  contracts HotelBillingContract[]
+  checkoutAttempts HotelCheckoutAttempt[]
+
+  @@unique([hotelSetupId, revision])
+  @@unique([organizationId, hotelSetupId, id])
+  @@index([hotelSetupId, status])
+}
+
+model HotelBillingContract {
+  id String @id @default(cuid())
+  organizationId String
+  hotelSetupId String @unique
+  acceptedOfferId String @unique
+  stripeCustomerId String?
+  stripeSubscriptionId String? @unique
+  stripeSubscriptionItemId String?
+  status HotelBillingContractStatus @default(AWAITING_PAYMENT)
+  stripeStatus String?
+  livemode Boolean?
+  reviewReason String?
+  currentPeriodStart DateTime?
+  currentPeriodEnd DateTime?
+  cancelAtPeriodEnd Boolean @default(false)
+  canceledAt DateTime?
+  lastInvoiceId String?
+  lastInvoiceStatus String?
+  lastReconciledAt DateTime?
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  hotelSetup HotelSetup @relation(fields: [organizationId, hotelSetupId], references: [organizationId, id], onDelete: Restrict)
+  acceptedOffer HotelCommercialOffer @relation(fields: [organizationId, hotelSetupId, acceptedOfferId], references: [organizationId, hotelSetupId, id], onDelete: Restrict)
+  checkoutAttempts HotelCheckoutAttempt[]
+
+  @@unique([organizationId, hotelSetupId])
+  @@unique([organizationId, hotelSetupId, id])
+  @@unique([organizationId, hotelSetupId, id, acceptedOfferId], map: "HotelBillingContract_checkout_scope_key")
+  @@index([organizationId, status])
+}
+
+model HotelCheckoutAttempt {
+  id String @id @default(cuid())
+  organizationId String
+  hotelSetupId String
+  contractId String
+  offerId String
+  requestId String @db.Uuid
+  requestFingerprint String @db.VarChar(64)
+  idempotencyKey String @unique
+  status HotelCheckoutAttemptStatus @default(CREATING)
+  stripeCheckoutSessionId String? @unique
+  checkoutUrl String?
+  expiresAt DateTime?
+  requestSnapshot Json
+  livemode Boolean @default(false)
+  lastErrorCode String?
+  createdByUserId String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  contract HotelBillingContract @relation(fields: [organizationId, hotelSetupId, contractId, offerId], references: [organizationId, hotelSetupId, id, acceptedOfferId], onDelete: Restrict, map: "HotelCheckoutAttempt_contract_offer_scope_fkey")
+  offer HotelCommercialOffer @relation(fields: [organizationId, hotelSetupId, offerId], references: [organizationId, hotelSetupId, id], onDelete: Restrict)
+
+  @@unique([contractId, requestId])
+  @@index([hotelSetupId, createdAt])
+}
+
+// Idempotency survives browser/network retries, independently of hotel structure.
+model HotelCommercialCommand {
+  id String @id @default(cuid())
+  organizationId String
+  hotelSetupId String
+  requestId String @db.Uuid
+  action String @db.VarChar(32)
+  requestFingerprint String @db.VarChar(64)
+  actorUserId String
+  resultOfferId String
+  createdAt DateTime @default(now())
+
+  hotelSetup HotelSetup @relation(fields: [organizationId, hotelSetupId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([hotelSetupId, requestId])
+}
+
+// Customer creation has one durable attempt per organization. Ambiguous results
+// must be reconciled with this same key, never retried as a new customer.
+model HotelBillingCustomerProvisioning {
+  organizationId String @id
+  idempotencyKey String @unique
+  state String @default("CLAIMED")
+  request Json
+  stripeCustomerId String? @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 }
 
 model Property {
