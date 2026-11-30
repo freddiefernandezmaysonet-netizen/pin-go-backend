@@ -30,6 +30,8 @@ on:
       - '.github/workflows/ota-airbnb-listing-discovery.yml'
       - 'scripts/verify-host-notification-inbox-scope.mjs'
       - 'scripts/verify-host-notification-inbox-scope.test.mjs'
+      - 'scripts/verify-managed-hotel-pr-scope.mjs'
+      - 'scripts/verify-managed-hotel-pr-scope.test.mjs'
   workflow_dispatch:
 
 permissions:
@@ -71,6 +73,13 @@ jobs:
           SCOPE_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
           SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [ "${GITHUB_BASE_REF:-}" = "release/cleaning-538-on-production-8e2e9274" ]; then
+            node --test scripts/verify-managed-hotel-release-scope.test.mjs
+            node scripts/verify-managed-hotel-release-scope.mjs
+          elif [ "${GITHUB_HEAD_REF:-}" = "feat/managed-hotel-setup-foundation" ]; then
+            node --test scripts/verify-managed-hotel-pr-scope.test.mjs
+            node scripts/verify-managed-hotel-pr-scope.mjs
+          else
           if [ "${GITHUB_HEAD_REF:-}" = "agent/host-notification-inbox-20261018" ]; then
             node --test scripts/verify-host-notification-inbox-scope.test.mjs
             node scripts/verify-host-notification-inbox-scope.mjs
@@ -1115,6 +1124,7 @@ jobs:
               exit 1
             }
           done < "$RUNNER_TEMP/actual.txt"
+          fi
 
       - name: Prove unaffected certified Channex transports and workers remain frozen
         shell: bash

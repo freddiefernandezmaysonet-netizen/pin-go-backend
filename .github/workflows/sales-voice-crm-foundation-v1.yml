@@ -10,6 +10,8 @@ on:
       - '.github/workflows/sales-voice-crm-foundation-v1.yml'
       - 'scripts/verify-host-notification-inbox-scope.mjs'
       - 'scripts/verify-host-notification-inbox-scope.test.mjs'
+      - 'scripts/verify-managed-hotel-pr-scope.mjs'
+      - 'scripts/verify-managed-hotel-pr-scope.test.mjs'
 
 permissions:
   contents: read
@@ -68,7 +70,11 @@ jobs:
           const after = readFileSync('prisma/schema.prisma', 'utf8');
           const hostCandidate = process.env.GITHUB_HEAD_REF === 'agent/host-mobile-operations-20261016';
           const inboxCandidate = process.env.GITHUB_HEAD_REF === 'agent/host-notification-inbox-20261018';
-          if (inboxCandidate) {
+          if (process.env.GITHUB_HEAD_REF === 'feat/managed-hotel-setup-foundation') {
+            execFileSync('node', ['--test', 'scripts/verify-managed-hotel-pr-scope.test.mjs'], {stdio:'inherit'});
+            execFileSync('node', ['scripts/verify-managed-hotel-pr-scope.mjs'], {stdio:'inherit'});
+            writeFileSync(process.env.RUNNER_TEMP+'/sales-voice-candidate-migration.txt','prisma/migrations/20261130140000_managed_hotel_setup/migration.sql');
+          } else if (inboxCandidate) {
             execFileSync('node', ['--test', 'scripts/verify-host-notification-inbox-scope.test.mjs'], {stdio:'inherit'});
             execFileSync('node', ['scripts/verify-host-notification-inbox-scope.mjs'], {stdio:'inherit'});
             writeFileSync(process.env.RUNNER_TEMP+'/sales-voice-candidate-migration.txt','prisma/migrations/20261018163000_host_notification_inbox/migration.sql');
@@ -111,7 +117,13 @@ jobs:
           ./node_modules/.bin/prisma generate
       - name: Build baseline schema in disposable PostgreSQL only
         run: |
-          ./node_modules/.bin/prisma db push --schema "$RUNNER_TEMP/sales-voice-base.prisma" --skip-generate
+          if [ "${GITHUB_HEAD_REF:-}" = "feat/managed-hotel-setup-foundation" ]; then
+            mkdir -p "$RUNNER_TEMP/sales-voice-hotel-base"
+            git archive "$BASE_SHA" prisma | tar -x -C "$RUNNER_TEMP/sales-voice-hotel-base"
+            ./node_modules/.bin/prisma db push --schema "$RUNNER_TEMP/sales-voice-hotel-base/prisma" --skip-generate
+          else
+            ./node_modules/.bin/prisma db push --schema "$RUNNER_TEMP/sales-voice-base.prisma" --skip-generate
+          fi
           cat > "$RUNNER_TEMP/sales-voice-baseline.sql" <<'SQL'
           INSERT INTO "Organization" ("id", "name", "createdAt", "updatedAt")
           VALUES ('sales-voice-baseline-sentinel', 'Sales voice baseline - do not change',
@@ -121,7 +133,14 @@ jobs:
       - name: Apply the actual candidate SQL migration and verify full schema parity
         run: |
           ./node_modules/.bin/prisma db execute --url "$SALES_VOICE_TEST_DATABASE_URL" --file "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
-          ./node_modules/.bin/prisma migrate diff --from-url "$SALES_VOICE_TEST_DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          if [ "${GITHUB_HEAD_REF:-}" = "feat/managed-hotel-setup-foundation" ]; then
+            ./node_modules/.bin/prisma db execute --url "$SALES_VOICE_TEST_DATABASE_URL" --file prisma/migrations/20261130160000_hotel_owner_access/migration.sql
+          fi
+          if [ "${GITHUB_HEAD_REF:-}" = "feat/managed-hotel-setup-foundation" ]; then
+            ./node_modules/.bin/prisma migrate diff --from-url "$SALES_VOICE_TEST_DATABASE_URL" --to-schema-datamodel prisma --exit-code
+          else
+            ./node_modules/.bin/prisma migrate diff --from-url "$SALES_VOICE_TEST_DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          fi
       - name: Run real PostgreSQL persistence and concurrency contracts
         run: node --test tests/sales-voice-crm-foundation.db.test.mjs
       - name: Bundle the backend without starting it or any worker

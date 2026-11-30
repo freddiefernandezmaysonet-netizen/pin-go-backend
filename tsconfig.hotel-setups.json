@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "exactOptionalPropertyTypes": false
+  },
+  "include": [
+    "src/services/hotel-setup.policy.ts",
+    "src/services/hotel-setup.policy.test.ts",
+    "src/services/hotel-setup.service.ts",
+    "src/services/hotel-owner-access.service.ts",
+    "src/services/hotel-workspace.service.ts",
+    "src/routes/admin.hotel-setups.routes.ts",
+    "src/routes/admin.hotel-setups.routes.test.ts",
+    "src/routes/dashboard.hotels.routes.ts",
+    "src/routes/hotel-owner-access.routes.test.ts"
+  ]
+}

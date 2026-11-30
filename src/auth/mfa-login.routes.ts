@@ -17,6 +17,7 @@ import { buildAuthCookie } from "../lib/auth.js";
 import { buildTrustedDeviceCookie } from "./trusted-device-cookie.js";
 import { isNativeTrustedDeviceTransport, mobileTrustedDevicePayload } from "./mobile-trusted-device.js";
 import { signSessionBoundAuthToken } from "./session-bound-token.js";
+import { getHotelWorkspaceContext, type HotelWorkspaceContext } from "../services/hotel-workspace.service.js";
 
 const prisma = new PrismaClient();
 const MOBILE_AUTH_HEADER = "x-pin-go-client";
@@ -168,6 +169,7 @@ mfaLoginRouter.post("/auth/mfa/resend", async (req, res) => {
 });
 
 mfaLoginRouter.post("/auth/mfa/verify", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   try {
     const challengeToken = String(req.body?.challengeToken ?? "").trim();
     const code = String(req.body?.code ?? "").trim();
@@ -183,6 +185,14 @@ mfaLoginRouter.post("/auth/mfa/verify", async (req, res) => {
     }
 
     const { user, mode } = resolution;
+    // Do not consume the OTP or create a trusted device/session when the
+    // required workspace context cannot be loaded.
+    let hotelWorkspace: HotelWorkspaceContext | null;
+    try {
+      hotelWorkspace = await getHotelWorkspaceContext(prisma, { orgId: user.organizationId, role: user.role });
+    } catch {
+      return res.status(503).json({ error: "HOTEL_WORKSPACE_UNAVAILABLE" });
+    }
     const pepper = String(process.env.PINGO_MFA_OTP_PEPPER ?? "").trim();
     const verified = await verifyLoginEmailMfaChallenge(prisma as any, {
       challengeToken,
@@ -282,7 +292,6 @@ mfaLoginRouter.post("/auth/mfa/verify", async (req, res) => {
     ];
     res.setHeader("Set-Cookie", cookies);
 
-    res.setHeader("Cache-Control", "no-store");
     return res.json({
       ok: true,
       ...(isMobileAuthClient(req) ? { mobileSessionToken: token } : {}),
@@ -293,6 +302,7 @@ mfaLoginRouter.post("/auth/mfa/verify", async (req, res) => {
         role: user.role,
         organizationName: user.organization?.name ?? null,
         organizationSlug: user.organization?.slug ?? null,
+        ...(hotelWorkspace ? { hotelWorkspace } : {}),
       },
       trustedDevice: Boolean(trustedDeviceId),
       ...mobileTrustedDevicePayload(req, mobileTrustedDevice),
