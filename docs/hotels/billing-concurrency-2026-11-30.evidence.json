@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-30",
+  "timezone": "America/Puerto_Rico",
+  "product": {
+    "baseProductCommit": "ae6fd907b03b7128271d217c325da71c23596d69",
+    "productHead": "3a34e70e36373427654299cb48f05e9cea2bc135",
+    "correctedService": "src/services/hotel-commercial-stripe.service.ts",
+    "serviceSha256": "ee01fadd17eb6d2620598f08410abdbbe5ff525d5c3887c7bc031648f0c0a4e5",
+    "referenceHarnessCommit": "53352c2e3b6c5b43cc957d168b2adcb8b67ba4c4",
+    "harness": {
+      "guards.mjs": "fd2bd229bb7d5c25a602873fe222e4a07fee35d7b33f871fd3911c83a2ce44f9",
+      "receiver.mjs": "f34a25b401b23faa727703f41da8aed727d415533a4a68d64df1b009825581ee",
+      "run.mjs": "cc4b846e9d58cd486987b7b8660a0270967b5b011997d6ffe7fbd727589b5102"
+    },
+    "harnessSha256": "32579e648a506c5b8711a3404017ac914e67f130a2fec58df10a6e0b076adfe7"
+  },
+  "localValidation": {
+    "unchangedBaseReproduction": {
+      "contractStatus": "ACTIVE",
+      "initialVersion": 3,
+      "finalVersion": 6,
+      "processedEvents": 3,
+      "failedEvents": 1,
+      "exceptionCode": "HOTEL_BILLING_RECONCILIATION_IN_PROGRESS",
+      "httpStatus": 503,
+      "subscriptionReadsByEvent": [
+        1,
+        2,
+        3,
+        3
+      ]
+    },
+    "correctedSteadyState": {
+      "contractStatus": "ACTIVE",
+      "initialVersion": 3,
+      "finalVersion": 3,
+      "processedEvents": 4,
+      "failedEvents": 0,
+      "subscriptionReadsByEvent": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "productTests": {
+      "databaseAndSignedHttp": 40,
+      "policyProviderAndRoutes": 21,
+      "failed": 0,
+      "skipped": 0
+    },
+    "typecheck": "passed",
+    "diffCheck": "passed",
+    "offlineHarnessChecks": 9,
+    "regressions": [
+      "stable paid burst",
+      "first settled payment",
+      "initial unbound subscription",
+      "newer cancellation",
+      "sticky financial risk review"
+    ]
+  },
+  "nativeFollowUp": {
+    "complete": true,
+    "classification": "native_direct_signed_concurrent_redelivery",
+    "accountId": "acct_1UhXziRVjquDKbe3",
+    "livemode": false,
+    "sourceRunId": "519e038e-0356-4c2e-88cd-bb1bdefbb77b",
+    "recordedAtUtc": "2026-11-30T18:26:40.649Z",
+    "database": "pingo_hotel_billing_concurrency_002",
+    "fixtureLedger": "fresh clone only; source ledger untouched; supervisor copied then cleared clone ledger",
+    "transport": {
+      "sdk": "14.25.0",
+      "apiVersion": "2023-10-16",
+      "timeoutMs": 15000,
+      "maxNetworkRetries": 0,
+      "allRemoteWritesForbidden": true
+    },
+    "eventApiVersion": "2026-11-18.endive",
+    "maxConcurrentHotelEvents": 4,
+    "maxConcurrentSubscriptionReads": 3,
+    "ledgerClaims": [
+      {
+        "id": "evt_1UhYQ5RVjquDKbe3UzV6mcut",
+        "type": "checkout.session.completed",
+        "reason": "NEW",
+        "shouldProcess": true
+      },
+      {
+        "id": "evt_1UhYQ5RVjquDKbe378TirL0R",
+        "type": "customer.subscription.created",
+        "reason": "NEW",
+        "shouldProcess": true
+      },
+      {
+        "id": "evt_1UhYQ5RVjquDKbe3f4GFt9R1",
+        "type": "invoice.paid",
+        "reason": "NEW",
+        "shouldProcess": true
+      },
+      {
+        "id": "evt_1UhYQ5RVjquDKbe3L8MDpJnK",
+        "type": "customer.subscription.updated",
+        "reason": "NEW",
+        "shouldProcess": true
+      }
+    ],
+    "hotelCalls": [
+      {
+        "id": "evt_1UhYQ5RVjquDKbe3UzV6mcut",
+        "type": "checkout.session.completed",
+        "startedAt": "2026-11-30T18:25:52.172Z",
+        "finishedAt": "2026-11-30T18:26:11.201Z",
+        "success": true,
+        "elapsedMs": 19029
+      },
+      {
+        "id": "evt_1UhYQ5RVjquDKbe378TirL0R",
+        "type": "customer.subscription.created",
+        "startedAt": "2026-11-30T18:25:52.279Z",
+        "finishedAt": "2026-11-30T18:26:04.671Z",
+        "success": true,
+        "elapsedMs": 12392
+      },
+      {
+        "id": "evt_1UhYQ5RVjquDKbe3f4GFt9R1",
+        "type": "invoice.paid",
+        "startedAt": "2026-11-30T18:25:52.589Z",
+        "finishedAt": "2026-11-30T18:26:04.670Z",
+        "success": true,
+        "elapsedMs": 12081
+      },
+      {
+        "id": "evt_1UhYQ5RVjquDKbe3L8MDpJnK",
+        "type": "customer.subscription.updated",
+        "startedAt": "2026-11-30T18:25:53.048Z",
+        "finishedAt": "2026-11-30T18:26:04.681Z",
+        "success": true,
+        "elapsedMs": 11633
+      }
+    ],
+    "deliveries": [
+      {
+        "eventId": "evt_1UhYQ5RVjquDKbe3UzV6mcut",
+        "eventType": "checkout.session.completed",
+        "startedAt": "2026-11-30T18:25:52.157Z",
+        "signatureVerified": true,
+        "httpStatus": 200,
+        "outcome": "finished",
+        "finishedAt": "2026-11-30T18:26:11.206Z"
+      },
+      {
+        "eventId": "evt_1UhYQ5RVjquDKbe378TirL0R",
+        "eventType": "customer.subscription.created",
+        "startedAt": "2026-11-30T18:25:52.271Z",
+        "signatureVerified": true,
+        "httpStatus": 200,
+        "outcome": "finished",
+        "finishedAt": "2026-11-30T18:26:04.681Z"
+      },
+      {
+        "eventId": "evt_1UhYQ5RVjquDKbe3f4GFt9R1",
+        "eventType": "invoice.paid",
+        "startedAt": "2026-11-30T18:25:52.582Z",
+        "signatureVerified": true,
+        "httpStatus": 200,
+        "outcome": "finished",
+        "finishedAt": "2026-11-30T18:26:04.680Z"
+      },
+      {
+        "eventId": "evt_1UhYQ5RVjquDKbe3L8MDpJnK",
+        "eventType": "customer.subscription.updated",
+        "startedAt": "2026-11-30T18:25:53.042Z",
+        "signatureVerified": true,
+        "httpStatus": 200,
+        "outcome": "finished",
+        "finishedAt": "2026-11-30T18:26:04.685Z"
+      }
+    ],
+    "failedLedgerOperations": 0,
+    "failures": [],
+    "unrelatedIntegrationCalls": [],
+    "contract": {
+      "status": "ACTIVE",
+      "initialVersion": 6,
+      "finalVersion": 6,
+      "reviewReason": null
+    },
+    "providerBefore": {
+      "customerId": "cus_Vj0PNWQDFyf6px",
+      "sessionId": "cs_test_b04gox8Aa7zh4ascNyrQOnF0wOxlG791unqU0YTI4DCho5My1PBspWvASG",
+      "subscriptionId": "sub_1UhYQ1RVjquDKbe3LEVOLIDS",
+      "invoiceId": "in_1UhYQ1RVjquDKbe3ORE22SqV",
+      "paymentIntentId": "pi_3UhYQ2RVjquDKbe31Y8XIRa2",
+      "initialAmountMinor": 700,
+      "recurringAmountMinor": 600,
+      "sessionCount": 1,
+      "subscriptionCount": 1,
+      "invoiceCount": 1
+    },
+    "providerAfter": {
+      "customerId": "cus_Vj0PNWQDFyf6px",
+      "sessionId": "cs_test_b04gox8Aa7zh4ascNyrQOnF0wOxlG791unqU0YTI4DCho5My1PBspWvASG",
+      "subscriptionId": "sub_1UhYQ1RVjquDKbe3LEVOLIDS",
+      "invoiceId": "in_1UhYQ1RVjquDKbe3ORE22SqV",
+      "paymentIntentId": "pi_3UhYQ2RVjquDKbe31Y8XIRa2",
+      "initialAmountMinor": 700,
+      "recurringAmountMinor": 600,
+      "sessionCount": 1,
+      "subscriptionCount": 1,
+      "invoiceCount": 1
+    },
+    "providerReads": 33,
+    "providerReadFailures": 0,
+    "forbiddenRemoteRequests": 0,
+    "newRemoteFinancialObjects": 0,
+    "invariants": {
+      "legacySubscriptionUnchanged": true,
+      "acceptedOfferUnchanged": true,
+      "hotelStructureUnchanged": true,
+      "hotelStatus": "PENDING_CONNECTIONS",
+      "operationalModelCountsUnchanged": true,
+      "sourceEvidenceFileUnchanged": true,
+      "originalDatabaseAllTablesUnchanged": true
+    },
+    "sourceDatabaseFingerprintBefore": "c8dd4b78514950bb15149d81526f2e71bbea93e802a10d2d42f1c004de462cda",
+    "sourceDatabaseFingerprintAfter": "c8dd4b78514950bb15149d81526f2e71bbea93e802a10d2d42f1c004de462cda",
+    "privateNativeEvidenceSha256": "49b0671efc1824e5b1e7bc7b03eb536f5c559c3a217a7a41fd6b119444d859e1",
+    "finalCloneProofSha256": "ee1d06baa1d9db4450d36f08bbb239d2730f40c7c5bde2f79ee14bebfcfbabba",
+    "sourceStateSha256": "031bc35098c4447d9ef6a0e64aa5985024b58563b099b439831bc0420634a652",
+    "supervisorTerminal": {
+      "runnerReportedComplete": true,
+      "postgresStopped": true,
+      "terminalClosedManuallyAfterCompletion": true
+    }
+  },
+  "replayPreparationAttempt001": {
+    "result": "harness registration failed before any resend",
+    "exceptionCode": "ERR_UNSUPPORTED_RESOLVE_REQUEST",
+    "nativeEventsRequested": 0,
+    "sourceDatabaseUnchanged": true,
+    "correction": "Resolve package externals as file URLs in the data-URL bundle; add offline actual-route registration coverage",
+    "originalCloneAndEvidenceRetained": true
+  },
+  "limits": {
+    "productionDeployed": false,
+    "liveChargesCreated": false,
+    "newCheckoutOrPaymentPerformed": false,
+    "originalCertificationReplaced": false,
+    "originalIncidentExactExceptionKnown": false,
+    "fullCorrectedVersionCertification": false,
+    "productionClientOrKeyPrefixGateCertified": false,
+    "taxPortalOrDashboardRetested": false,
+    "highVolumeLoadOrOutageCertification": false,
+    "rawSignedPayloadsCredentialsAndHostedUrlsPublished": false
+  }
+}
