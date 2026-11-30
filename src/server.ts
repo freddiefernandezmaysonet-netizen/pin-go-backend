@@ -13,6 +13,7 @@ import crypto from "crypto";
 import { prisma } from "./lib/prisma";
 import bodyParser from "body-parser";
 import { withGuestAppFormCors } from "./middleware/guest-app-form-cors.js";
+import { withHotelGuestRegisterFormCors, buildHotelGuestRegisterFormBodyParser } from "./middleware/hotel-guest-register-form.js";
 import { registerStripeWebhook } from "./webhooks/stripe.webhook";
 import { mountSalesVoiceLiveSipWebhook } from "./services/sales-voice-live-sip-mount.service.js";
 import cors from "cors";
@@ -97,6 +98,7 @@ import { adminBrandingRouter } from "./routes/admin.branding.routes";
 import { buildAdminHotelSetupRouter, buildHotelSetupBodyParser } from "./routes/admin.hotel-setups.routes.js";
 import { buildDashboardHotelsRouter } from "./routes/dashboard.hotels.routes.js";
 import { buildAdminHotelCommercialRouter, buildDashboardHotelCommercialRouter } from "./routes/hotel-commercial.routes.js";
+import { buildHotelGuestRegisterRouter, buildHotelGuestRegisterBodyParser } from "./routes/hotel-guest-register.routes.js";
 import { organizationBrandingRouter } from "./routes/organization.branding.routes";
 import { signupSuccessRouter } from "./routes/public.signup.success.routes";
 import { publicOrganizationInvitationRouter } from "./routes/public.organization-invitation.routes";
@@ -199,7 +201,7 @@ mountSalesVoiceLiveSipWebhook(app, prisma, process.env);
 // Middleware
 // =====================
 app.use(
-  withGuestAppFormCors(cors({
+  withHotelGuestRegisterFormCors(withGuestAppFormCors(cors({
     origin(origin, callback) {
       if (!origin) return callback(null, true);
       if (allowedOrigins.includes(origin)) return callback(null, true);
@@ -217,9 +219,11 @@ app.use(
         });
     },
     credentials: true,
-  }))
+  })))
 );
 
+app.use(buildHotelGuestRegisterFormBodyParser());
+app.use(buildHotelGuestRegisterBodyParser());
 app.use("/api/internal/admin/hotel-setups", buildHotelSetupBodyParser());
 app.use(
   express.json({
@@ -350,6 +354,7 @@ app.use(buildAdminHotelSetupRouter(prisma));
 app.use(buildDashboardHotelsRouter(prisma));
 app.use(buildAdminHotelCommercialRouter(prisma));
 app.use(buildDashboardHotelCommercialRouter(prisma));
+app.use(buildHotelGuestRegisterRouter(prisma));
 app.use(organizationBrandingRouter);
 
 if (process.env.NODE_ENV !== "production") {

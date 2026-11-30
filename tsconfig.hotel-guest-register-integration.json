@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.hotel-setups.json",
+  "include": [
+    "src/services/hotel-guest-register.policy.ts",
+    "src/services/hotel-guest-register.service.ts",
+    "src/routes/hotel-guest-register.routes.ts",
+    "src/routes/guest-hotel-register.routes.ts",
+    "src/routes/guest-hotel-register.routes.test.ts",
+    "src/routes/guest.routes.ts",
+    "src/middleware/hotel-guest-register-form.ts",
+    "tests/hotel-guest-register.database.test.ts"
+  ]
+}

@@ -1,0 +1,95 @@
+name: Hotel Guest Register Integration
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hotel-guest-register-integration.yml'
+      - 'prisma/*.prisma'
+      - 'prisma.config.ts'
+      - 'prisma/migrations/**'
+      - 'src/services/hotel-guest-register*'
+      - 'src/routes/hotel-guest-register*'
+      - 'src/routes/guest-hotel-register*'
+      - 'src/routes/guest.routes.ts'
+      - 'src/middleware/hotel-guest-register-form.ts'
+      - 'src/server.ts'
+      - 'tests/hotel-guest-register*'
+      - 'scripts/verify-hotel-commercial-migration*'
+      - 'tsconfig.hotel-guest-register*.json'
+      - 'tsconfig.hotel-setups.json'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_hotel_guest_register_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_hotel_guest_register_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_guest_register_test
+      HOTEL_GUEST_REGISTER_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_guest_register_test
+      CI: 'true'
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate schema and apply the complete migration history
+        run: |
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+          ./node_modules/.bin/prisma migrate deploy --schema ./prisma
+          ./node_modules/.bin/prisma migrate status --schema ./prisma
+      - name: Verify documentary policy, guest forms and existing check-in boundaries
+        run: >-
+          node --import tsx --test
+          src/services/hotel-guest-register.policy.test.ts
+          src/routes/guest-hotel-register.routes.test.ts
+          src/services/guest-registration-channel.policy.test.ts
+          src/services/guest-registration-channel.integration.test.ts
+          src/contracts/channex-certified-core.freeze.test.ts
+      - name: Verify immutable migration checkpoints and additive suffix planning
+        run: node --test scripts/verify-hotel-commercial-migration.test.mjs
+      - name: Verify persisted authorization, revisions and real guest-to-export flow
+        run: node --import tsx --test tests/hotel-guest-register.database.test.ts
+      - name: Verify focused types and the real API entry point
+        run: |
+          ./node_modules/.bin/tsc -p tsconfig.hotel-guest-register.json
+          ./node_modules/.bin/tsc -p tsconfig.hotel-guest-register-integration.json
+          node --input-type=module -e "import {build} from 'esbuild'; await build({entryPoints:['src/server.ts'],bundle:true,platform:'node',format:'esm',packages:'external',outfile:'/tmp/hotel-guest-register-server.mjs'});"
+      - name: Install isolated browser test tooling
+        run: |
+          npm install --prefix /tmp/hotel-playwright --no-audit --no-fund playwright@1.58.2
+          node /tmp/hotel-playwright/node_modules/playwright/cli.js install chromium --only-shell
+      - name: Verify bilingual desktop and mobile guest form in a real browser
+        run: node --import tsx tests/hotel-guest-register.browser.mjs
+        env:
+          PLAYWRIGHT_MODULE: /tmp/hotel-playwright/node_modules/playwright/index.mjs
+          HOTEL_REGISTER_SCREENSHOT_DIR: artifacts/hotel-guest-register
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hotel-guest-register-guest-screenshots
+          path: artifacts/hotel-guest-register
+          if-no-files-found: ignore
+          retention-days: 7
