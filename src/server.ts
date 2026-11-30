@@ -94,6 +94,7 @@ import { onboardingAppointmentsRouter } from "./routes/onboarding.appointments.r
 import { adminSalesFollowupsRouter } from "./routes/admin.sales-followups.routes";
 import { adminDemoRouter } from "./routes/admin.demo.routes";
 import { adminBrandingRouter } from "./routes/admin.branding.routes";
+import { buildAdminHotelSetupRouter, buildHotelSetupBodyParser } from "./routes/admin.hotel-setups.routes.js";
 import { organizationBrandingRouter } from "./routes/organization.branding.routes";
 import { signupSuccessRouter } from "./routes/public.signup.success.routes";
 import { publicOrganizationInvitationRouter } from "./routes/public.organization-invitation.routes";
@@ -217,6 +218,7 @@ app.use(
   }))
 );
 
+app.use("/api/internal/admin/hotel-setups", buildHotelSetupBodyParser());
 app.use(
   express.json({
     verify: (req: any, _res, buf) => {
@@ -342,6 +344,7 @@ app.use("/api/admin", adminCapacityRoutes);
 app.use("/api/admin", adminSubscriptionRoutes);
 app.use("/api/internal", adminFinancialRoutes);
 app.use(adminBrandingRouter);
+app.use(buildAdminHotelSetupRouter(prisma));
 app.use(organizationBrandingRouter);
 
 if (process.env.NODE_ENV !== "production") {

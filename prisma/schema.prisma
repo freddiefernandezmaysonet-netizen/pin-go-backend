@@ -44,6 +44,7 @@ model Organization {
   ttlockGateways   TtlockGateway[]
   brandProfile            BrandProfile?
   organizationInvitations OrganizationInvitation[]
+  hotelSetups              HotelSetup[]
   propertyReviews               PropertyReview[]
   propertyReviewInvitations     PropertyReviewInvitation[]
   propertyReviewModerationCases PropertyReviewModerationCase[]
@@ -90,6 +91,9 @@ model DashboardUser {
   brandDomainsCreated             BrandDomain[]            @relation("BrandDomainCreatedBy")
   organizationInvitationsCreated  OrganizationInvitation[] @relation("OrganizationInvitationCreatedBy")
   organizationInvitationsAccepted OrganizationInvitation[] @relation("OrganizationInvitationAcceptedBy")
+  hotelSetupsCreated             HotelSetup[] @relation("HotelSetupCreatedBy")
+  hotelSetupsUpdated             HotelSetup[] @relation("HotelSetupUpdatedBy")
+  hotelSetupActivities           HotelSetupActivity[]
   propertyReviewResponses         PropertyReviewResponse[]         @relation("PropertyReviewResponseAuthor")
   propertyReviewResponseRevisions PropertyReviewResponseRevision[] @relation("PropertyReviewResponseRevisionAuthor")
   propertyReviewModerationEvents  PropertyReviewModerationEvent[]  @relation("PropertyReviewModerationActor")
@@ -226,6 +230,101 @@ model OrganizationInvitation {
   @@index([expiresAt])
   @@index([createdByUserId])
   @@index([acceptedUserId])
+}
+
+// Internal planning only. These records never represent live inventory or access.
+enum HotelSetupStatus {
+  PREPARING
+  PENDING_CONNECTIONS
+}
+
+enum HotelSetupActivityAction {
+  CREATED
+  UPDATED
+  STRUCTURE_SUBMITTED
+}
+
+model HotelSetup {
+  id                 String           @id @default(cuid())
+  organizationId     String
+  clientRequestId    String           @unique @db.Uuid
+  requestFingerprint String           @db.VarChar(64)
+  name               String           @db.VarChar(120)
+  address1           String?          @db.VarChar(255)
+  city               String?          @db.VarChar(100)
+  region             String?          @db.VarChar(100)
+  country            String?          @db.VarChar(100)
+  postalCode         String?          @db.VarChar(32)
+  timezone           String?          @db.VarChar(100)
+  checkInTime        String?          @db.VarChar(5)
+  checkOutTime       String?          @db.VarChar(5)
+  ownerName          String?          @db.VarChar(120)
+  ownerEmail         String?          @db.VarChar(320)
+  status             HotelSetupStatus @default(PREPARING)
+  version            Int              @default(1)
+  createdByUserId    String
+  updatedByUserId    String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    DashboardUser      @relation("HotelSetupCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  updatedBy    DashboardUser      @relation("HotelSetupUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict)
+  categories   HotelSetupCategory[]
+  rooms        HotelSetupRoom[]
+  activity     HotelSetupActivity[]
+
+  @@index([organizationId, createdAt])
+  @@index([createdAt, id])
+}
+
+model HotelSetupCategory {
+  id           String @id @default(cuid())
+  hotelSetupId String
+  key          String @db.Uuid
+  name         String @db.VarChar(120)
+  nameKey      String @db.VarChar(240)
+  capacity     Int
+  position     Int
+
+  hotelSetup HotelSetup       @relation(fields: [hotelSetupId], references: [id], onDelete: Cascade)
+  rooms      HotelSetupRoom[]
+
+  @@unique([hotelSetupId, key])
+  @@unique([hotelSetupId, nameKey])
+}
+
+model HotelSetupRoom {
+  id           String @id @default(cuid())
+  hotelSetupId String
+  key          String @db.Uuid
+  label        String @db.VarChar(40)
+  labelKey     String @db.VarChar(80)
+  categoryKey  String @db.Uuid
+  floor        String? @db.VarChar(40)
+  position     Int
+
+  hotelSetup HotelSetup         @relation(fields: [hotelSetupId], references: [id], onDelete: Cascade)
+  category   HotelSetupCategory @relation(fields: [hotelSetupId, categoryKey], references: [hotelSetupId, key], onDelete: Restrict)
+
+  @@unique([hotelSetupId, key])
+  @@unique([hotelSetupId, labelKey])
+  @@index([hotelSetupId, categoryKey])
+}
+
+model HotelSetupActivity {
+  id           String @id @default(cuid())
+  hotelSetupId String
+  version      Int
+  action       HotelSetupActivityAction
+  actorUserId  String
+  actorName    String @db.VarChar(320)
+  createdAt    DateTime @default(now())
+
+  hotelSetup HotelSetup    @relation(fields: [hotelSetupId], references: [id], onDelete: Restrict)
+  actor      DashboardUser @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@unique([hotelSetupId, version])
 }
 
 model Property {

@@ -1,0 +1,81 @@
+name: Managed Hotel Setup
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/managed-hotel-setup.yml"
+      - "prisma/*.prisma"
+      - "prisma.config.ts"
+      - "prisma/migrations/20261130140000_managed_hotel_setup/**"
+      - "src/services/hotel-setup*"
+      - "src/routes/admin.hotel-setups*"
+      - "src/server.ts"
+      - "tests/managed-hotel-setup.database.test.ts"
+      - "tsconfig.hotel-setups.json"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_hotel_setup_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_hotel_setup_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_setup_test
+      HOTEL_SETUP_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_hotel_setup_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate schema and generate client
+        run: |
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+      - name: Verify initial migration or initialize current schema for later runtime checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/hotel-setup-base"
+          git archive "$BASE_SHA" prisma | tar -x -C "$RUNNER_TEMP/hotel-setup-base"
+          # Load every schema file. Existing externally managed auth tables and
+          # enums retain the exclusions declared by prisma.config.ts.
+          if grep -Eq '^model[[:space:]]+HotelSetup[[:space:]]*[{]' "$RUNNER_TEMP/hotel-setup-base/prisma/"*.prisma; then
+            echo "Hotel setup already exists on the base branch: initialize the current schema for runtime tests."
+            ./node_modules/.bin/prisma db push --schema prisma --skip-generate
+          else
+            echo "Initial hotel setup feature: apply the exact additive migration over the complete base schema directory."
+            ./node_modules/.bin/prisma db push --schema "$RUNNER_TEMP/hotel-setup-base/prisma" --skip-generate
+            ./node_modules/.bin/prisma db execute --schema prisma --file prisma/migrations/20261130140000_managed_hotel_setup/migration.sql
+            ./node_modules/.bin/prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma --exit-code
+          fi
+      - name: Verify policy, protected routes and focused types
+        run: |
+          npm run test:hotel-setups
+          npm run typecheck:hotel-setups
+          ./node_modules/.bin/tsc --noEmit --strict --skipLibCheck --esModuleInterop --module ESNext --moduleResolution Bundler --target ES2022 tests/managed-hotel-setup.database.test.ts
+      - name: Verify real transactions, tenant boundaries and concurrent edits
+        run: node --import tsx --test tests/managed-hotel-setup.database.test.ts
+      - name: Verify API entry point bundles
+        run: node --input-type=module -e "import {build} from 'esbuild'; await build({entryPoints:['src/server.ts'],bundle:true,platform:'node',format:'esm',packages:'external',outfile:'/tmp/hotel-setup-server.mjs'});"
