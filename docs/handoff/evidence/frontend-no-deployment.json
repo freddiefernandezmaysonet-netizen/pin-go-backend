@@ -1,0 +1,13 @@
+{
+  "query_date_utc": "2026-12-01",
+  "provider": "Vercel",
+  "operation": "list_deployments (read only)",
+  "project_id": "prj_ap8cnWeYnTEhDonj4lPTRSulo3v5",
+  "team_id": "team_6Gv3BN3hjsSbP2c9vFKoJPlV",
+  "branch": "archive/hotel-work-2026-12-01",
+  "requested_limit": 20,
+  "reported_pagination_count": 0,
+  "deployments": [],
+  "conclusion": "No deployment was returned for this exact project and branch at the time of the query. This is a point-in-time result, not a future guarantee.",
+  "infrastructure_changes_performed": false
+}

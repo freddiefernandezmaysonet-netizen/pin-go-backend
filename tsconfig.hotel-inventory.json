@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.hotel-setups.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["src/hotel-inventory/**/*.ts"]
+}

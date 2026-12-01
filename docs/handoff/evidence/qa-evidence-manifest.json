@@ -1,0 +1,1249 @@
+{
+  "format_version": 1,
+  "created_at_utc": "2026-12-01T17:51:36.847830+00:00",
+  "purpose": "Historical QA preservation for the Pin&Go multiroom handoff; not deployment-ready.",
+  "canonical_handoff": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/blob/lab/multiroom-from-production-fbdd6f6/HANDOFF.md",
+  "archive": {
+    "filename": "qa-evidence-2026-12-01.zip",
+    "bytes": 6693631,
+    "sha256": "e528719d4eb7010cd74f105bbddd60e21f8120d03d9e04dfed59d5d704925f16",
+    "relative_paths_only": true,
+    "zip_crc_verified": true
+  },
+  "source_artifact_count": 95,
+  "source_artifact_counts_by_kind": {
+    "screenshot": 51,
+    "historical_tool_or_log": 19,
+    "historical_script": 22,
+    "historical_log": 3
+  },
+  "zip_member_count": 98,
+  "redaction_counts": {
+    "local_test_password_literal": 17,
+    "loopback_database_uri_password": 12
+  },
+  "redacted_file_count": 16,
+  "screenshots_preserve_original_bytes": true,
+  "source_files_modified": false,
+  "new_functional_tests_run": false,
+  "exclusions": [
+    {
+      "path": "tmp/hotel-stripe-sandbox/**",
+      "reason": "Credentials, provider auth/state and signatures; entire directory intentionally omitted."
+    },
+    {
+      "path": "**/node_modules/**, PostgreSQL data directories, environment files, browser auth state",
+      "reason": "Not source or safe public evidence."
+    },
+    {
+      "path": "tmp/hotel-release-tests/server.mjs",
+      "bytes": 3622273,
+      "reason": "Compiled regenerable application artifact."
+    },
+    {
+      "path": "tmp/hotel-test-postgres/* except top-level .mjs, .py, .sh",
+      "reason": "Only requested historical helper scripts included."
+    },
+    {
+      "path": "qa-contact-*.jpg and OCR working files",
+      "reason": "Publication inspection aids only."
+    },
+    {
+      "path": "/tmp/pingo-hotel-inventory-*",
+      "reason": "No matching files existed at packaging time."
+    }
+  ],
+  "files": [
+    {
+      "path": "INDEX.md",
+      "kind": "generated_archive_metadata",
+      "archived_bytes": 6407,
+      "archived_sha256": "922137b9f45e1674e7f59c8e5ea343b0608dead947ac5c2ad71e34cb74dd0a5a"
+    },
+    {
+      "path": "REVIEW.json",
+      "kind": "generated_archive_metadata",
+      "archived_bytes": 2086,
+      "archived_sha256": "f9f01a82dc1a3de977e6d6befd4df0a5031ebe470c7e75c7fcf050317bbac021"
+    },
+    {
+      "path": "historical/hotel-release-preflight/README.md",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-preflight/README.md",
+      "original_bytes": 7623,
+      "original_sha256": "764e03e539ca216121ded6489063287a6e2739f177a756ed97901f7983f00347",
+      "archived_bytes": 7623,
+      "archived_sha256": "764e03e539ca216121ded6489063287a6e2739f177a756ed97901f7983f00347",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-preflight/check-local-catalog.mjs",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-preflight/check-local-catalog.mjs",
+      "original_bytes": 2867,
+      "original_sha256": "21ff13d28998e0b46906454a976a89ec9ba3b0fe8544e82575ed3b66aa10eb37",
+      "archived_bytes": 2881,
+      "archived_sha256": "b21cce23db9a1ffd26070d0363c14b9818262643697b66a7348a93d488f1f266",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-release-preflight/collect-read-only.sql",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-preflight/collect-read-only.sql",
+      "original_bytes": 5052,
+      "original_sha256": "e418b4afc53e152e03fccffdaf4ec77c19dfd2b202bee1b15b53f9c7f6934d6f",
+      "archived_bytes": 5052,
+      "archived_sha256": "e418b4afc53e152e03fccffdaf4ec77c19dfd2b202bee1b15b53f9c7f6934d6f",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-preflight/gate.mjs",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-preflight/gate.mjs",
+      "original_bytes": 19069,
+      "original_sha256": "f8d591113a4288255198bdd6eddce06c39f504d365df75995e019732537cc0fa",
+      "archived_bytes": 19069,
+      "archived_sha256": "f8d591113a4288255198bdd6eddce06c39f504d365df75995e019732537cc0fa",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-preflight/gate.test.mjs",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-preflight/gate.test.mjs",
+      "original_bytes": 6986,
+      "original_sha256": "e269f4b8bfe733786090f820a691eece66e754b0e566dafe60f93bf4d7e24649",
+      "archived_bytes": 6986,
+      "archived_sha256": "e269f4b8bfe733786090f820a691eece66e754b0e566dafe60f93bf4d7e24649",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-preflight/manifest.json",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-preflight/manifest.json",
+      "original_bytes": 21961,
+      "original_sha256": "c8344679cfab688a89dc78b96beadcad186381e6bcd26545471980f039b0aad6",
+      "archived_bytes": 21961,
+      "archived_sha256": "c8344679cfab688a89dc78b96beadcad186381e6bcd26545471980f039b0aad6",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/freeze-and-fixtures.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/freeze-and-fixtures.log",
+      "original_bytes": 1921,
+      "original_sha256": "a4179e4888138c5f2e0bc48253c734267eedcb20bbf2af9878bf02fb7f720ffc",
+      "archived_bytes": 1921,
+      "archived_sha256": "a4179e4888138c5f2e0bc48253c734267eedcb20bbf2af9878bf02fb7f720ffc",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/hotel-policy-routes.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/hotel-policy-routes.log",
+      "original_bytes": 2813,
+      "original_sha256": "e2aa9fc9c37420bbeaefca9c85ce68fd4316345654c6311a7afb249a6cee3a8b",
+      "archived_bytes": 2813,
+      "archived_sha256": "e2aa9fc9c37420bbeaefca9c85ce68fd4316345654c6311a7afb249a6cee3a8b",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/hotel-types.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/hotel-types.log",
+      "original_bytes": 235,
+      "original_sha256": "beab233f8348e46cc6db730256cfc87bbce2638b3b0f958966bce57c493b7cb2",
+      "archived_bytes": 235,
+      "archived_sha256": "beab233f8348e46cc6db730256cfc87bbce2638b3b0f958966bce57c493b7cb2",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/pr540-local-scope-event.json",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/pr540-local-scope-event.json",
+      "original_bytes": 411,
+      "original_sha256": "86aafd3f9083159ebb89a6f9eae03dcd8ad8cf638cf15e04edf4ab08b986d61d",
+      "archived_bytes": 411,
+      "archived_sha256": "86aafd3f9083159ebb89a6f9eae03dcd8ad8cf638cf15e04edf4ab08b986d61d",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/preserved-precheckin-receipts.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/preserved-precheckin-receipts.log",
+      "original_bytes": 1405,
+      "original_sha256": "ff148244ccb7444a265a94535f567b093387159924c2dd314695da4f27e34cfb",
+      "archived_bytes": 1405,
+      "archived_sha256": "ff148244ccb7444a265a94535f567b093387159924c2dd314695da4f27e34cfb",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/preserved-receipt-types.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/preserved-receipt-types.log",
+      "original_bytes": 0,
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "archived_bytes": 0,
+      "archived_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/release-auth-step-0.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/release-auth-step-0.log",
+      "original_bytes": 16748,
+      "original_sha256": "4f19b1b1db911b8b26cad41c2ed69a8acb5d4ff598f66c4e5b6981cf7436f27d",
+      "archived_bytes": 16748,
+      "archived_sha256": "4f19b1b1db911b8b26cad41c2ed69a8acb5d4ff598f66c4e5b6981cf7436f27d",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/release-auth-step-1.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/release-auth-step-1.log",
+      "original_bytes": 1070,
+      "original_sha256": "70e6a7c6c5def8feee71d55338668f14db9f772cf9a59ff37f3a8fd242214676",
+      "archived_bytes": 1070,
+      "archived_sha256": "70e6a7c6c5def8feee71d55338668f14db9f772cf9a59ff37f3a8fd242214676",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/release-auth-step-2.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/release-auth-step-2.log",
+      "original_bytes": 5912,
+      "original_sha256": "81676221a1be5f6e1dcd9ac053c63fa23ff7c83dc4456024b5adc80a24090e0d",
+      "archived_bytes": 5912,
+      "archived_sha256": "81676221a1be5f6e1dcd9ac053c63fa23ff7c83dc4456024b5adc80a24090e0d",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/release-auth-step-3.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/release-auth-step-3.log",
+      "original_bytes": 0,
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "archived_bytes": 0,
+      "archived_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/release-auth-step-4.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/release-auth-step-4.log",
+      "original_bytes": 0,
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "archived_bytes": 0,
+      "archived_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/release-auth-step-5.log",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/release-auth-step-5.log",
+      "original_bytes": 371,
+      "original_sha256": "e77690e63a92b6bf5ada358738a5221785c98c49743bf185b748d0b5c0790cd9",
+      "archived_bytes": 371,
+      "archived_sha256": "e77690e63a92b6bf5ada358738a5221785c98c49743bf185b748d0b5c0790cd9",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-release-tests/run-release-auth-workflow.py",
+      "kind": "historical_tool_or_log",
+      "source_path": "tmp/hotel-release-tests/run-release-auth-workflow.py",
+      "original_bytes": 1012,
+      "original_sha256": "0277b554accc6e663f5811437617bf68f61ca702c154905c35e2f615cc684a0a",
+      "archived_bytes": 1012,
+      "archived_sha256": "0277b554accc6e663f5811437617bf68f61ca702c154905c35e2f615cc684a0a",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-test-postgres/inspect-full-schema.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/inspect-full-schema.mjs",
+      "original_bytes": 818,
+      "original_sha256": "b0daee3a6d89a6451602e09dd66ff523ce62ec5e1617f1eb264019eb5ca50a1a",
+      "archived_bytes": 818,
+      "archived_sha256": "b0daee3a6d89a6451602e09dd66ff523ce62ec5e1617f1eb264019eb5ca50a1a",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-test-postgres/launch-hotel-concurrency-sandbox.py",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/launch-hotel-concurrency-sandbox.py",
+      "original_bytes": 797,
+      "original_sha256": "60332f9f2d59e960a66e9119dd2c0d784d18952592d627a8a47e1828b7eae4e0",
+      "archived_bytes": 797,
+      "archived_sha256": "60332f9f2d59e960a66e9119dd2c0d784d18952592d627a8a47e1828b7eae4e0",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-test-postgres/launch-live-hotel-sandbox.py",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/launch-live-hotel-sandbox.py",
+      "original_bytes": 801,
+      "original_sha256": "67c9768465366164474bdd3112b5cc4619867cdba66c36c25ed9f18097155fee",
+      "archived_bytes": 801,
+      "archived_sha256": "67c9768465366164474bdd3112b5cc4619867cdba66c36c25ed9f18097155fee",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-commercial-existing.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-commercial-existing.mjs",
+      "original_bytes": 1855,
+      "original_sha256": "fa2aa417b0f0b3b4bf1b1d4c510158571313535cebf475652072b2762b570ead",
+      "archived_bytes": 1869,
+      "archived_sha256": "352a193751486802e715178b073d26759b13e3a71fbaedd4a82ebef2ee561bb2",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-commercial-history.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-commercial-history.mjs",
+      "original_bytes": 1954,
+      "original_sha256": "4eb614cf00e9532e9128d9059adaf3faf7b2b80668fde129bf2e52e7d9a0b02e",
+      "archived_bytes": 1968,
+      "archived_sha256": "c4f152a2dfcc92ec540ad27c7ab170342f77b10a3f337e43bf49398af613a9b2",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-commercial-postgres.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-commercial-postgres.mjs",
+      "original_bytes": 1954,
+      "original_sha256": "ea0e121e128fed053825ac88a2c945f22cd403184e3a807e8ca0604713025e24",
+      "archived_bytes": 1968,
+      "archived_sha256": "3bc732371bb5ad75c5f551bf810d6700af5c6180bb7071d9ea0566b643a3e3ff",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-hotel-concurrency-sandbox.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-hotel-concurrency-sandbox.mjs",
+      "original_bytes": 11197,
+      "original_sha256": "38a7a89b97a16d248de75ddd817f1fc6e0931a7e4d3e223ad185b6c3cc8c3806",
+      "archived_bytes": 11205,
+      "archived_sha256": "cc929135353fc8801162a2cf286d53733b0b4b316775bfa82f0edd586ef69dd6",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-hotel-guest-register-tests.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-hotel-guest-register-tests.mjs",
+      "original_bytes": 2071,
+      "original_sha256": "f5aa61e2ac75991ec27e353dce6997e2b084b30e5aae7ad9c5fd34e36850a465",
+      "archived_bytes": 2085,
+      "archived_sha256": "692f46e66ed1b9c2383338cd7eaca477139ac3c8f67f9a55556c512ce11fab72",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-hotel-guest-register-upgrade.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-hotel-guest-register-upgrade.mjs",
+      "original_bytes": 2018,
+      "original_sha256": "c4e7397160436f59fbb1971f374717eaf8084072210badf5a3c6c0c258adba09",
+      "archived_bytes": 2032,
+      "archived_sha256": "3776b239a076f2e8ad05e9098d9419500fd54713ddb4e98939ace6be5c56ef7c",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-hotel-room-access-lab.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-hotel-room-access-lab.mjs",
+      "original_bytes": 2122,
+      "original_sha256": "cf8aaf4f5ff2e807d56ee7287c382e12e9470645bb75e22f7022e890422502dc",
+      "archived_bytes": 2136,
+      "archived_sha256": "0586f2d135241be9f57bc1a9435c4722ff42285690347810e4cfcf63a22e90d8",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-live-hotel-sandbox.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-live-hotel-sandbox.mjs",
+      "original_bytes": 6557,
+      "original_sha256": "7305400ddca3ec4a24cfb63cb8102093ea45e8e69339cbc0de151486aab8498a",
+      "archived_bytes": 6565,
+      "archived_sha256": "28a40805cff5bd0ce5e2e63579881274390924f23f26a6def4dc63db8c5a44e5",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-prod-hotel-release.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-prod-hotel-release.mjs",
+      "original_bytes": 5662,
+      "original_sha256": "e33ee520210acb3c7a829690a0d1d49e787e14387e053bb675e53d26092c16b4",
+      "archived_bytes": 5660,
+      "archived_sha256": "fbf5586349c2f7f81fe06c8e6cf836f78dff0f88560682548ca62bea7bf9aaa2",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-release-auth-postgres.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-release-auth-postgres.mjs",
+      "original_bytes": 1884,
+      "original_sha256": "187f37a4d535831b6aa0fb9cc6d4778e7b2bcd0d1f84dd595adbd053ddf52839",
+      "archived_bytes": 1898,
+      "archived_sha256": "4c6709fd0eb5a3586c4e1d7262770491d64fcc21cc7604206a155a1aed293196",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-sales-compatibility.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-sales-compatibility.mjs",
+      "original_bytes": 1655,
+      "original_sha256": "b5981490dc61636510b8e9cbd728b95ab2f7bc6af95aff41f7e96b355663c3e8",
+      "archived_bytes": 1669,
+      "archived_sha256": "b62e1dfa193870f9402842793c8fae0dd6cd5a907a4244dc3a58e3cd27706ff4",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-sales-gates.py",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-sales-gates.py",
+      "original_bytes": 2101,
+      "original_sha256": "05c8b1e014ad17e0558d5feb5d39bb323c14425213d1f735115328c4495e8a71",
+      "archived_bytes": 2101,
+      "archived_sha256": "05c8b1e014ad17e0558d5feb5d39bb323c14425213d1f735115328c4495e8a71",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-test-postgres/run-with-postgres.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/run-with-postgres.mjs",
+      "original_bytes": 1720,
+      "original_sha256": "d0f81a4bb9feacb672dae3d638b816ffab0a631512a048bbb24327e38ece4f53",
+      "archived_bytes": 1734,
+      "archived_sha256": "d4a1c610053760339aeebcfef1d1f42cd4b87ec76dac1ed5071aece89527eb28",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        },
+        {
+          "kind": "loopback_database_uri_password",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/serve-commercial-postgres.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/serve-commercial-postgres.mjs",
+      "original_bytes": 1015,
+      "original_sha256": "679bb0518c8144480d07ccdad221fd3289a87b01dff54cfa41a39a7bcc840561",
+      "archived_bytes": 1022,
+      "archived_sha256": "ebb1401ca124faa7adc0a370c27ddde88b0350d06377cecfac6b640c649560ce",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/start-hotel-guest-register.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/start-hotel-guest-register.mjs",
+      "original_bytes": 1227,
+      "original_sha256": "008edf22a3f1d4c29d0642db91cf2869c0260e5aea80d45664a2cdfa28674cad",
+      "archived_bytes": 1234,
+      "archived_sha256": "508446d2e7bd92c6e734868b372366ab7fedcb930ed656582df136ec85893de5",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/start.mjs",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/start.mjs",
+      "original_bytes": 1460,
+      "original_sha256": "ee69c9f1b1e69722152304d3f2da72ce7485d7565532ce1987dd44843b5156dd",
+      "archived_bytes": 1467,
+      "archived_sha256": "b39cc83c59569f1566eac12f1ac4f3907579eb31bd1c2c816da5770e17786a39",
+      "original_bytes_preserved": false,
+      "redactions": [
+        {
+          "kind": "local_test_password_literal",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "historical/hotel-test-postgres/verify-final.sh",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/verify-final.sh",
+      "original_bytes": 492,
+      "original_sha256": "3d2fce81491a89ee7fb4162b5aeedcc8ad9074a07ee238eb111702aece9af044",
+      "archived_bytes": 492,
+      "archived_sha256": "3d2fce81491a89ee7fb4162b5aeedcc8ad9074a07ee238eb111702aece9af044",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-test-postgres/verify-full-schema.sh",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/verify-full-schema.sh",
+      "original_bytes": 690,
+      "original_sha256": "4637915c72fb39e46011cf3c0a38ad01dfa27d60fa13f5bf7b9d0123a9d514d9",
+      "archived_bytes": 690,
+      "archived_sha256": "4637915c72fb39e46011cf3c0a38ad01dfa27d60fa13f5bf7b9d0123a9d514d9",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "historical/hotel-test-postgres/verify.sh",
+      "kind": "historical_script",
+      "source_path": "tmp/hotel-test-postgres/verify.sh",
+      "original_bytes": 360,
+      "original_sha256": "f45aac8518aa126503b88a16ab00f58ab95431027d3f9551201603787cd78de8",
+      "archived_bytes": 360,
+      "archived_sha256": "f45aac8518aa126503b88a16ab00f58ab95431027d3f9551201603787cd78de8",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "logs/hotel-automation-correction-qa/browser.log",
+      "kind": "historical_log",
+      "source_path": "tmp/hotel-automation-correction-qa/browser.log",
+      "original_bytes": 489,
+      "original_sha256": "2f2c50d43ce6181bcfe154848bd36a9e655f8308f6dfb0e9b692f4a26cd37a3f",
+      "archived_bytes": 489,
+      "archived_sha256": "2f2c50d43ce6181bcfe154848bd36a9e655f8308f6dfb0e9b692f4a26cd37a3f",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "logs/hotel-automation-correction-qa/interaction.log",
+      "kind": "historical_log",
+      "source_path": "tmp/hotel-automation-correction-qa/interaction.log",
+      "original_bytes": 2955,
+      "original_sha256": "f7e535bdaafa7bcaec76fbdc5d228586701d97cf0850c949b2bf94f6f1ff077c",
+      "archived_bytes": 2955,
+      "archived_sha256": "f7e535bdaafa7bcaec76fbdc5d228586701d97cf0850c949b2bf94f6f1ff077c",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "logs/pingo-commercial-ui-tests.log",
+      "kind": "historical_log",
+      "source_path": "/tmp/pingo-commercial-ui-tests.log",
+      "original_bytes": 3881,
+      "original_sha256": "3bc65ce12ee5b925fd8c9e565aba1a010ecf05139ba33cf54d1e70f1b53c3d48",
+      "archived_bytes": 3881,
+      "archived_sha256": "3bc65ce12ee5b925fd8c9e565aba1a010ecf05139ba33cf54d1e70f1b53c3d48",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-automation-correction-qa/hotel-automation-boundary-en-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-automation-correction-qa/hotel-automation-boundary-en-1280.png",
+      "original_bytes": 114422,
+      "original_sha256": "2c017c9051fc3285ec805053a4de7cf3fb4e335785e025217a031dc1a83afd01",
+      "archived_bytes": 114422,
+      "archived_sha256": "2c017c9051fc3285ec805053a4de7cf3fb4e335785e025217a031dc1a83afd01",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-automation-correction-qa/hotel-automation-boundary-en-320.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-automation-correction-qa/hotel-automation-boundary-en-320.png",
+      "original_bytes": 114423,
+      "original_sha256": "8c11e496c2f1c3d95678daf405e4d024468f46e2060e872cb3b1f88d63f7d7df",
+      "archived_bytes": 114423,
+      "archived_sha256": "8c11e496c2f1c3d95678daf405e4d024468f46e2060e872cb3b1f88d63f7d7df",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-automation-correction-qa/hotel-automation-boundary-en-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-automation-correction-qa/hotel-automation-boundary-en-390.png",
+      "original_bytes": 114679,
+      "original_sha256": "069ecbab5b2ae7cb342d91d77d848ddd1d9d71c7535cda72241c41e643b8aa5e",
+      "archived_bytes": 114679,
+      "archived_sha256": "069ecbab5b2ae7cb342d91d77d848ddd1d9d71c7535cda72241c41e643b8aa5e",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-automation-correction-qa/hotel-automation-boundary-es-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-automation-correction-qa/hotel-automation-boundary-es-1280.png",
+      "original_bytes": 119104,
+      "original_sha256": "1cc5c4075a5083435fc7f81d0f0ea4e381dde978f0aea3dc8ce3d480a472836a",
+      "archived_bytes": 119104,
+      "archived_sha256": "1cc5c4075a5083435fc7f81d0f0ea4e381dde978f0aea3dc8ce3d480a472836a",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-automation-correction-qa/hotel-automation-boundary-es-320.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-automation-correction-qa/hotel-automation-boundary-es-320.png",
+      "original_bytes": 120537,
+      "original_sha256": "10b2f67bba5ba026a7e1fd7aff9d97df68c10d8e766a875c5c2b200d1cda29c6",
+      "archived_bytes": 120537,
+      "archived_sha256": "10b2f67bba5ba026a7e1fd7aff9d97df68c10d8e766a875c5c2b200d1cda29c6",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-automation-correction-qa/hotel-automation-boundary-es-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-automation-correction-qa/hotel-automation-boundary-es-390.png",
+      "original_bytes": 119968,
+      "original_sha256": "9d6f556db1fc78064a48750dc5ee615983e8daf9433dd5d1f61fd860eec7b5c2",
+      "archived_bytes": 119968,
+      "archived_sha256": "9d6f556db1fc78064a48750dc5ee615983e8daf9433dd5d1f61fd860eec7b5c2",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-commercial-visual/commercial-active-en-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-commercial-visual/commercial-active-en-1280.png",
+      "original_bytes": 126301,
+      "original_sha256": "de7f9c0e7b59c1eb374de2f7b71b1edae878aa05994580d3eda8e1fbc31f7b87",
+      "archived_bytes": 126301,
+      "archived_sha256": "de7f9c0e7b59c1eb374de2f7b71b1edae878aa05994580d3eda8e1fbc31f7b87",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-commercial-visual/commercial-active-en-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-commercial-visual/commercial-active-en-390.png",
+      "original_bytes": 117411,
+      "original_sha256": "ad97296b3b369ed03a4220500d04b80d5ef6798b08b33bfd143a91ed8e1487e2",
+      "archived_bytes": 117411,
+      "archived_sha256": "ad97296b3b369ed03a4220500d04b80d5ef6798b08b33bfd143a91ed8e1487e2",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-commercial-visual/commercial-admin-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-commercial-visual/commercial-admin-1280.png",
+      "original_bytes": 102941,
+      "original_sha256": "97730a6125876843f991c9ad686b578b6c93bb5fbe59c05a64a1d5bcaa06a802",
+      "archived_bytes": 102941,
+      "archived_sha256": "97730a6125876843f991c9ad686b578b6c93bb5fbe59c05a64a1d5bcaa06a802",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-commercial-visual/commercial-admin-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-commercial-visual/commercial-admin-390.png",
+      "original_bytes": 97795,
+      "original_sha256": "091e6d71c4fe3ec62380184e1ecca9ff49d1c754c817ab93cadbd99b8bb13e05",
+      "archived_bytes": 97795,
+      "archived_sha256": "091e6d71c4fe3ec62380184e1ecca9ff49d1c754c817ab93cadbd99b8bb13e05",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-commercial-visual/commercial-owner-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-commercial-visual/commercial-owner-1280.png",
+      "original_bytes": 109709,
+      "original_sha256": "5c08ae65eed8070735b8a0862a04c81cfdc94f7ee5ddb8d99fd9018596f7d694",
+      "archived_bytes": 109709,
+      "archived_sha256": "5c08ae65eed8070735b8a0862a04c81cfdc94f7ee5ddb8d99fd9018596f7d694",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-commercial-visual/commercial-owner-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-commercial-visual/commercial-owner-390.png",
+      "original_bytes": 104710,
+      "original_sha256": "04aefa5ba161f3b4da2c63b70449a2b2cc7ad137da862804a618be0e4fb96726",
+      "archived_bytes": 104710,
+      "archived_sha256": "04aefa5ba161f3b4da2c63b70449a2b2cc7ad137da862804a618be0e4fb96726",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-guest-register-browser/guest-register-en-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-guest-register-browser/guest-register-en-1280.png",
+      "original_bytes": 90264,
+      "original_sha256": "98e3cf8b444636a7eb8a2d925aee47c6fbf79a13d7f9b1b66165b3f3d1d9ee26",
+      "archived_bytes": 90264,
+      "archived_sha256": "98e3cf8b444636a7eb8a2d925aee47c6fbf79a13d7f9b1b66165b3f3d1d9ee26",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-guest-register-browser/guest-register-en-320.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-guest-register-browser/guest-register-en-320.png",
+      "original_bytes": 82490,
+      "original_sha256": "21d51ba523c8c1414d2d79ec296f98ebd6c800c1bf5f9de6869c5a63543b4477",
+      "archived_bytes": 82490,
+      "archived_sha256": "21d51ba523c8c1414d2d79ec296f98ebd6c800c1bf5f9de6869c5a63543b4477",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-guest-register-browser/guest-register-en-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-guest-register-browser/guest-register-en-390.png",
+      "original_bytes": 82461,
+      "original_sha256": "18141d9989793f54ce10d0db279716302d95549324e0d6b8b2fee5a9efd8b0cc",
+      "archived_bytes": 82461,
+      "archived_sha256": "18141d9989793f54ce10d0db279716302d95549324e0d6b8b2fee5a9efd8b0cc",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-guest-register-browser/guest-register-es-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-guest-register-browser/guest-register-es-1280.png",
+      "original_bytes": 98311,
+      "original_sha256": "b6eb89b039018e313e4845ee2fb8fb96073fa140cd1d7aebeb471a5e62c26ed5",
+      "archived_bytes": 98311,
+      "archived_sha256": "b6eb89b039018e313e4845ee2fb8fb96073fa140cd1d7aebeb471a5e62c26ed5",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-guest-register-browser/guest-register-es-320.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-guest-register-browser/guest-register-es-320.png",
+      "original_bytes": 89705,
+      "original_sha256": "fa4120cbbf0b8a2b3efee91d8c2b45ab7dbdbafdc8ac0d33f9e1093aefe09482",
+      "archived_bytes": 89705,
+      "archived_sha256": "fa4120cbbf0b8a2b3efee91d8c2b45ab7dbdbafdc8ac0d33f9e1093aefe09482",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-guest-register-browser/guest-register-es-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-guest-register-browser/guest-register-es-390.png",
+      "original_bytes": 88643,
+      "original_sha256": "4f40e764ca035edbb15b334b613bd88bfcb9470c2c4af0bac78eebe022e7a3c7",
+      "archived_bytes": 88643,
+      "archived_sha256": "4f40e764ca035edbb15b334b613bd88bfcb9470c2c4af0bac78eebe022e7a3c7",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-final-screenshots/hotel-owner-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-final-screenshots/hotel-owner-1280.png",
+      "original_bytes": 92257,
+      "original_sha256": "1bff8b79478d63a04d6b0b5dca5e1a08e428995244fb53c664b6ffb2fa1c3d69",
+      "archived_bytes": 92257,
+      "archived_sha256": "1bff8b79478d63a04d6b0b5dca5e1a08e428995244fb53c664b6ffb2fa1c3d69",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-final-screenshots/hotel-owner-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-final-screenshots/hotel-owner-390.png",
+      "original_bytes": 82188,
+      "original_sha256": "05c8da87c0b4a21e1358099a7ea57d38d0cbd354ab5be231d5f2c5f1a8b290c5",
+      "archived_bytes": 82188,
+      "archived_sha256": "05c8da87c0b4a21e1358099a7ea57d38d0cbd354ab5be231d5f2c5f1a8b290c5",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-final-screenshots/hotel-setup-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-final-screenshots/hotel-setup-1280.png",
+      "original_bytes": 320140,
+      "original_sha256": "c3f57a73498df2cdfe2162717bedbbf4785a02af7073d72457ea179a81138597",
+      "archived_bytes": 320140,
+      "archived_sha256": "c3f57a73498df2cdfe2162717bedbbf4785a02af7073d72457ea179a81138597",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-final-screenshots/hotel-setup-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-final-screenshots/hotel-setup-390.png",
+      "original_bytes": 274442,
+      "original_sha256": "3c24c6fb5859af3598f4cd1cb3ee4493b2cfeca81452a9bf674b2d7a5bea7de1",
+      "archived_bytes": 274442,
+      "archived_sha256": "3c24c6fb5859af3598f4cd1cb3ee4493b2cfeca81452a9bf674b2d7a5bea7de1",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-reviewed-screenshots/hotel-owner-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-reviewed-screenshots/hotel-owner-1280.png",
+      "original_bytes": 92257,
+      "original_sha256": "1bff8b79478d63a04d6b0b5dca5e1a08e428995244fb53c664b6ffb2fa1c3d69",
+      "archived_bytes": 92257,
+      "archived_sha256": "1bff8b79478d63a04d6b0b5dca5e1a08e428995244fb53c664b6ffb2fa1c3d69",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-reviewed-screenshots/hotel-owner-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-reviewed-screenshots/hotel-owner-390.png",
+      "original_bytes": 81634,
+      "original_sha256": "c071ae9cda3028f41f69bc699b30d4b6c4bd34b939a48bd36b8a7dff5e27c401",
+      "archived_bytes": 81634,
+      "archived_sha256": "c071ae9cda3028f41f69bc699b30d4b6c4bd34b939a48bd36b8a7dff5e27c401",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-reviewed-screenshots/hotel-setup-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-reviewed-screenshots/hotel-setup-1280.png",
+      "original_bytes": 320140,
+      "original_sha256": "c3f57a73498df2cdfe2162717bedbbf4785a02af7073d72457ea179a81138597",
+      "archived_bytes": 320140,
+      "archived_sha256": "c3f57a73498df2cdfe2162717bedbbf4785a02af7073d72457ea179a81138597",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-reviewed-screenshots/hotel-setup-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-reviewed-screenshots/hotel-setup-390.png",
+      "original_bytes": 274442,
+      "original_sha256": "3c24c6fb5859af3598f4cd1cb3ee4493b2cfeca81452a9bf674b2d7a5bea7de1",
+      "archived_bytes": 274442,
+      "archived_sha256": "3c24c6fb5859af3598f4cd1cb3ee4493b2cfeca81452a9bf674b2d7a5bea7de1",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-screenshots/hotel-owner-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-screenshots/hotel-owner-1280.png",
+      "original_bytes": 82538,
+      "original_sha256": "0d61e8b90ee9143a93144370a15474512c50ffc8e0f394ff04d9ed94a1dda60a",
+      "archived_bytes": 82538,
+      "archived_sha256": "0d61e8b90ee9143a93144370a15474512c50ffc8e0f394ff04d9ed94a1dda60a",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-screenshots/hotel-owner-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-screenshots/hotel-owner-390.png",
+      "original_bytes": 70585,
+      "original_sha256": "b53e847de54f8ed704ba501b3c31b71278b4ec86e232739399c84d7d83960bc6",
+      "archived_bytes": 70585,
+      "archived_sha256": "b53e847de54f8ed704ba501b3c31b71278b4ec86e232739399c84d7d83960bc6",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-screenshots/hotel-setup-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-screenshots/hotel-setup-1280.png",
+      "original_bytes": 320140,
+      "original_sha256": "c3f57a73498df2cdfe2162717bedbbf4785a02af7073d72457ea179a81138597",
+      "archived_bytes": 320140,
+      "archived_sha256": "c3f57a73498df2cdfe2162717bedbbf4785a02af7073d72457ea179a81138597",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-owner-screenshots/hotel-setup-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-owner-screenshots/hotel-setup-390.png",
+      "original_bytes": 274442,
+      "original_sha256": "3c24c6fb5859af3598f4cd1cb3ee4493b2cfeca81452a9bf674b2d7a5bea7de1",
+      "archived_bytes": 274442,
+      "archived_sha256": "3c24c6fb5859af3598f4cd1cb3ee4493b2cfeca81452a9bf674b2d7a5bea7de1",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-admin-en-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-admin-en-1280.png",
+      "original_bytes": 55651,
+      "original_sha256": "79988a271f3f8092e1130573dac80509babb6e32f7c777d34d461ad71545004a",
+      "archived_bytes": 55651,
+      "archived_sha256": "79988a271f3f8092e1130573dac80509babb6e32f7c777d34d461ad71545004a",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-admin-en-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-admin-en-390.png",
+      "original_bytes": 58721,
+      "original_sha256": "40c4b377f6e43d7f3c985b5dc64d89c6d572c48597a91a3f8b73d8b22734e6fe",
+      "archived_bytes": 58721,
+      "archived_sha256": "40c4b377f6e43d7f3c985b5dc64d89c6d572c48597a91a3f8b73d8b22734e6fe",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-admin-preview-es-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-admin-preview-es-1280.png",
+      "original_bytes": 66915,
+      "original_sha256": "7e08a23d6f58cec2ec190467e8c46a9fd6dbae6ea1afd71d4dde5665ddfdf648",
+      "archived_bytes": 66915,
+      "archived_sha256": "7e08a23d6f58cec2ec190467e8c46a9fd6dbae6ea1afd71d4dde5665ddfdf648",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-admin-preview-es-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-admin-preview-es-390.png",
+      "original_bytes": 67064,
+      "original_sha256": "30a9ce6be502473c618f0004110b0a267fcb06010efa0c146385254271c44c9e",
+      "archived_bytes": 67064,
+      "archived_sha256": "30a9ce6be502473c618f0004110b0a267fcb06010efa0c146385254271c44c9e",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-owner-correction-en-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-owner-correction-en-1280.png",
+      "original_bytes": 159945,
+      "original_sha256": "bce79ea2f3ecb18a9af087f33158370ab26a9bc474da2c7f4f88ee9185c80b76",
+      "archived_bytes": 159945,
+      "archived_sha256": "bce79ea2f3ecb18a9af087f33158370ab26a9bc474da2c7f4f88ee9185c80b76",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-owner-correction-en-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-owner-correction-en-390.png",
+      "original_bytes": 160680,
+      "original_sha256": "4fbe65b146bdfe7702337693e58376cd9b9bac3b83a9517a116d53e7a74032c0",
+      "archived_bytes": 160680,
+      "archived_sha256": "4fbe65b146bdfe7702337693e58376cd9b9bac3b83a9517a116d53e7a74032c0",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-owner-detail-es-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-owner-detail-es-1280.png",
+      "original_bytes": 85043,
+      "original_sha256": "7830ba67a6a4acd445e22fd1e3d1be17c7f814bc83371d9894cc8bbb619afe4d",
+      "archived_bytes": 85043,
+      "archived_sha256": "7830ba67a6a4acd445e22fd1e3d1be17c7f814bc83371d9894cc8bbb619afe4d",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-dashboard-browser/register-owner-detail-es-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-dashboard-browser/register-owner-detail-es-390.png",
+      "original_bytes": 85336,
+      "original_sha256": "19e7eda4039c3b1cd441dd5b6047aad13b123c3c23c55cb21d03405ce84e552c",
+      "archived_bytes": 85336,
+      "archived_sha256": "19e7eda4039c3b1cd441dd5b6047aad13b123c3c23c55cb21d03405ce84e552c",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/commercial-active-en-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/commercial-active-en-1280.png",
+      "original_bytes": 115533,
+      "original_sha256": "200633a0d8ca4383d093c5be38c4ff1e8f36409b2103cc4875ce0b81a6c040be",
+      "archived_bytes": 115533,
+      "archived_sha256": "200633a0d8ca4383d093c5be38c4ff1e8f36409b2103cc4875ce0b81a6c040be",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/commercial-active-en-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/commercial-active-en-390.png",
+      "original_bytes": 108263,
+      "original_sha256": "11aa9fa3203b97ef43eecca3afe6a5ceeb0fb378fd16a00e982f6d71b9dc40da",
+      "archived_bytes": 108263,
+      "archived_sha256": "11aa9fa3203b97ef43eecca3afe6a5ceeb0fb378fd16a00e982f6d71b9dc40da",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/commercial-admin-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/commercial-admin-1280.png",
+      "original_bytes": 94087,
+      "original_sha256": "56359f36982a1d76cf22f2eccd1d007df826ff7874c74f096ff371727f792ab2",
+      "archived_bytes": 94087,
+      "archived_sha256": "56359f36982a1d76cf22f2eccd1d007df826ff7874c74f096ff371727f792ab2",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/commercial-admin-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/commercial-admin-390.png",
+      "original_bytes": 90259,
+      "original_sha256": "71d71041db78fec715f168805897f9dd06a670a8502b09096905de30d986ac87",
+      "archived_bytes": 90259,
+      "archived_sha256": "71d71041db78fec715f168805897f9dd06a670a8502b09096905de30d986ac87",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/commercial-owner-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/commercial-owner-1280.png",
+      "original_bytes": 100920,
+      "original_sha256": "6694bea578c8187cbae9a2e95b4fedf49fb3837d08913f5119e56a5e3ed62e1d",
+      "archived_bytes": 100920,
+      "archived_sha256": "6694bea578c8187cbae9a2e95b4fedf49fb3837d08913f5119e56a5e3ed62e1d",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/commercial-owner-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/commercial-owner-390.png",
+      "original_bytes": 96475,
+      "original_sha256": "20be8a73860e33417fbcb0123a5c8e814d95bfb65b3071d29d40b1b770c43aac",
+      "archived_bytes": 96475,
+      "archived_sha256": "20be8a73860e33417fbcb0123a5c8e814d95bfb65b3071d29d40b1b770c43aac",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/hotel-owner-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/hotel-owner-1280.png",
+      "original_bytes": 123342,
+      "original_sha256": "ad7d2ad039ddb88ca66c2db99894ad12731d135ed6c88d3e4e909b06bc9ce7a1",
+      "archived_bytes": 123342,
+      "archived_sha256": "ad7d2ad039ddb88ca66c2db99894ad12731d135ed6c88d3e4e909b06bc9ce7a1",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-register-regression-browser/hotel-owner-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-register-regression-browser/hotel-owner-390.png",
+      "original_bytes": 112235,
+      "original_sha256": "473eb07a8752813fdb1962adb6cc1c746c7af35bab679145abbf691898b3d692",
+      "archived_bytes": 112235,
+      "archived_sha256": "473eb07a8752813fdb1962adb6cc1c746c7af35bab679145abbf691898b3d692",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-screenshots-final/hotel-setup-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-screenshots-final/hotel-setup-1280.png",
+      "original_bytes": 296723,
+      "original_sha256": "3d6cdf11d56a6d7004c5c58fda40bfe5d5e0c7a0cfc6cb8ec85fc2ff3bcf6c3d",
+      "archived_bytes": 296723,
+      "archived_sha256": "3d6cdf11d56a6d7004c5c58fda40bfe5d5e0c7a0cfc6cb8ec85fc2ff3bcf6c3d",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-screenshots-final/hotel-setup-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-screenshots-final/hotel-setup-390.png",
+      "original_bytes": 252005,
+      "original_sha256": "42d7ff65fd707afdf44675993568c26757db21ad1b40468019019ef02dfd6425",
+      "archived_bytes": 252005,
+      "archived_sha256": "42d7ff65fd707afdf44675993568c26757db21ad1b40468019019ef02dfd6425",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-screenshots/hotel-setup-1280.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-screenshots/hotel-setup-1280.png",
+      "original_bytes": 264328,
+      "original_sha256": "72557394409ae9ce3af76341765a8480518d1f7c0d8d589fefec8b8ed423c5da",
+      "archived_bytes": 264328,
+      "archived_sha256": "72557394409ae9ce3af76341765a8480518d1f7c0d8d589fefec8b8ed423c5da",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-screenshots/hotel-setup-390.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-screenshots/hotel-setup-390.png",
+      "original_bytes": 216379,
+      "original_sha256": "c3f6a1a06c2d14fbef0182736e7dd99bbfec8afbc9512af1bc46f9d2ae9608d5",
+      "archived_bytes": 216379,
+      "archived_sha256": "c3f6a1a06c2d14fbef0182736e7dd99bbfec8afbc9512af1bc46f9d2ae9608d5",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "screenshots/hotel-screenshots/hotel-setup-failure.png",
+      "kind": "screenshot",
+      "source_path": "tmp/hotel-screenshots/hotel-setup-failure.png",
+      "original_bytes": 254278,
+      "original_sha256": "dc7663de205c38b3eeb3f2f522db763c3152bcc3ddd264087deefa8b5c9087fc",
+      "archived_bytes": 254278,
+      "archived_sha256": "dc7663de205c38b3eeb3f2f522db763c3152bcc3ddd264087deefa8b5c9087fc",
+      "original_bytes_preserved": true,
+      "redactions": []
+    },
+    {
+      "path": "verification/frontend-no-deployment.json",
+      "kind": "generated_archive_metadata",
+      "archived_bytes": 538,
+      "archived_sha256": "5a603c30a5687cc45aa06ec5e3f51befd6b4cb9540b8d94899a35f3eb42722f2"
+    }
+  ]
+}

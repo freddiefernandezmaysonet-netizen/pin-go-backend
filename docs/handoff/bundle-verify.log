@@ -1,0 +1,17 @@
+The bundle contains these 10 refs:
+16e3e9c17a0c42ac308ad140e853b99d4a6c8f07 refs/heads/feat/hotel-guest-register-contract
+e3d90cd7deb66e62d656eae7406c60a495855691 refs/heads/feat/hotel-guest-register-persistence
+3c55de20e2f84433259cf802dc5eb3a994d6025b refs/heads/feat/hotel-inventory-contract
+3b29b86207d68eabafe44650f681db9ae195f9ae refs/heads/feat/hotel-inventory-persistence
+a66058ff9b761b3e4b06cb520c76f9e886535eb9 refs/heads/feat/hotel-room-access-lab
+2012e4c2c891f3ce8b4596becc935bd7d88f0ba8 refs/heads/feat/hotel-stay-changes
+6ea5dde089845fbbc39531261ca6a1c2d8ea6ad2 refs/heads/feat/hotel-stay-proposals
+e7a7aeae9eed2d24820bb798f236d597b1ac299d refs/heads/feat/managed-hotel-setup-foundation
+631a711f6098b9d0598e7b6191bb3f6f32404d06 refs/heads/fix/hotel-automation-direction
+53352c2e3b6c5b43cc957d168b2adcb8b67ba4c4 refs/heads/test/hotel-commercial-sandbox-certification
+The bundle requires these 3 refs:
+f4606c48f42738e8a830335841e5ca6450f545a5 
+ae6fd907b03b7128271d217c325da71c23596d69 
+d5390e8caa6ed7f6d71c6dbee902ebc8156e7f35 
+The bundle uses this hash algorithm: sha1
+/workspace/scratch/a1ae54b35309/tmp/handoff-2026-12-01/backend/pin-go-backend-hotel-work.bundle is okay

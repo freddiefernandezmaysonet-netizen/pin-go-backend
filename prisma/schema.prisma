@@ -97,6 +97,10 @@ model DashboardUser {
   hotelSetupActivities           HotelSetupActivity[]
   hotelGuestStaysCreated         HotelGuestStay[] @relation("HotelGuestStayCreator")
   hotelGuestStayActivities       HotelGuestStayActivity[]
+  hotelInventoriesPromoted       HotelInventory[] @relation("HotelInventoryPromoter")
+  hotelInventoryCommands         HotelInventoryCommand[] @relation("HotelInventoryCommandActor")
+  hotelStayChanges               HotelStayChange[] @relation("HotelStayChangeActor")
+  hotelStayProposalCommands      HotelStayProposalCommand[] @relation("HotelStayProposalCommandActor")
   propertyReviewResponses         PropertyReviewResponse[]         @relation("PropertyReviewResponseAuthor")
   propertyReviewResponseRevisions PropertyReviewResponseRevision[] @relation("PropertyReviewResponseRevisionAuthor")
   propertyReviewModerationEvents  PropertyReviewModerationEvent[]  @relation("PropertyReviewModerationActor")
@@ -286,10 +290,190 @@ model HotelSetup {
   billingContract HotelBillingContract?
   commercialCommands HotelCommercialCommand[]
   guestStays         HotelGuestStay[]
+  inventory          HotelInventory?
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt])
   @@index([createdAt, id])
+}
+
+// Operational snapshots are independent of editable preparation rows. Initial
+// promotion never changes Property/Reservation, billing or provider activation.
+model HotelInventory {
+  organizationId       String
+  hotelId              String
+  configuration        Json
+  configurationVersion Int
+  sourceSetupVersion   Int
+  inventoryRevision    Int      @default(0)
+  blocks               Json     @default("[]")
+  promotionRequestId   String   @db.VarChar(128)
+  promotionFingerprint String   @db.VarChar(64)
+  promotedByUserId      String
+  channexPropertyId     String?  @unique @db.Uuid
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  setup     HotelSetup @relation(fields: [organizationId, hotelId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  promoter  DashboardUser @relation("HotelInventoryPromoter", fields: [promotedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bookings  HotelInventoryBooking[]
+
+  @@id([organizationId, hotelId])
+}
+
+model HotelInventoryBooking {
+  organizationId String
+  hotelId        String
+  bookingId      String @db.VarChar(128)
+  version        Int
+  source         String @db.VarChar(16)
+  status         String @db.VarChar(16)
+  rooms          Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  inventory      HotelInventory @relation(fields: [organizationId, hotelId], references: [organizationId, hotelId], onDelete: Restrict, onUpdate: Restrict)
+  commands       HotelInventoryCommand[]
+  stayIdentities HotelInventoryStayIdentity[]
+  stayPlan       HotelStayPlan? @relation("HotelStayPlanBooking")
+  stayChanges    HotelStayChange[] @relation("HotelStayChangeBooking")
+  stayProposals  HotelStayProposal[]
+
+  @@id([organizationId, hotelId, bookingId])
+}
+
+model HotelInventoryCommand {
+  organizationId    String
+  hotelId           String
+  commandId         String @db.VarChar(128)
+  fingerprint       String @db.VarChar(64)
+  bookingId         String @db.VarChar(128)
+  appliedVersion    Int
+  stayIds           Json
+  inventoryRevision Int
+  actorUserId       String
+  createdAt         DateTime @default(now())
+
+  booking HotelInventoryBooking @relation(fields: [organizationId, hotelId, bookingId], references: [organizationId, hotelId, bookingId], onDelete: Restrict, onUpdate: Restrict)
+  actor   DashboardUser @relation("HotelInventoryCommandActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  intent  HotelInventoryIntent?
+  stayChange HotelStayChange? @relation("HotelStayChangeCommand")
+
+  @@id([organizationId, hotelId, commandId])
+  @@unique([organizationId, hotelId, inventoryRevision])
+  @@index([organizationId, hotelId, bookingId])
+}
+
+// Historical ownership survives partial and full cancellation. Never recycled
+// for another booking, even if the corresponding active stay has disappeared.
+model HotelInventoryStayIdentity {
+  organizationId String
+  hotelId        String
+  stayId         String @db.VarChar(128)
+  bookingId      String @db.VarChar(128)
+  createdAt      DateTime @default(now())
+
+  booking HotelInventoryBooking @relation(fields: [organizationId, hotelId, bookingId], references: [organizationId, hotelId, bookingId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([organizationId, hotelId, stayId])
+  @@index([organizationId, hotelId, bookingId])
+}
+
+// Atomic evidence for future reconciliation. No dispatcher or delivery status:
+// a row is not authority to send ARI, charge a payment or grant physical access.
+model HotelInventoryIntent {
+  organizationId    String
+  hotelId           String
+  inventoryRevision Int
+  payload           Json
+  createdAt         DateTime @default(now())
+
+  command HotelInventoryCommand @relation(fields: [organizationId, hotelId, inventoryRevision], references: [organizationId, hotelId, inventoryRevision], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([organizationId, hotelId, inventoryRevision])
+}
+
+// Append-only evidence of the complete request and its before/after room plan.
+// A recorded plan is not evidence of payment, credential delivery or lock state.
+model HotelStayChange {
+  organizationId    String
+  hotelId           String
+  requestId         String @db.VarChar(128)
+  fingerprint       String @db.VarChar(64)
+  bookingId         String @db.VarChar(128)
+  commandId         String @db.VarChar(128)
+  inventoryRevision Int
+  actorUserId       String
+  record            Json
+  createdAt         DateTime @default(now())
+
+  booking     HotelInventoryBooking @relation("HotelStayChangeBooking", fields: [organizationId, hotelId, bookingId], references: [organizationId, hotelId, bookingId], onDelete: Restrict, onUpdate: Restrict)
+  command     HotelInventoryCommand @relation("HotelStayChangeCommand", fields: [organizationId, hotelId, commandId], references: [organizationId, hotelId, commandId], onDelete: Restrict, onUpdate: Restrict)
+  actor       DashboardUser @relation("HotelStayChangeActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  currentPlans HotelStayPlan[] @relation("HotelStayPlanLatestChange")
+
+  @@id([organizationId, hotelId, requestId])
+  @@unique([organizationId, hotelId, commandId])
+  @@unique([organizationId, hotelId, inventoryRevision])
+  @@unique([organizationId, hotelId, bookingId, inventoryRevision])
+  @@index([organizationId, hotelId, bookingId])
+}
+
+// Current plan for one reservation; immutable change records retain prior plans.
+model HotelStayPlan {
+  organizationId    String
+  hotelId           String
+  bookingId         String @db.VarChar(128)
+  bookingVersion    Int
+  inventoryRevision Int
+  plan              Json
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  booking      HotelInventoryBooking @relation("HotelStayPlanBooking", fields: [organizationId, hotelId, bookingId], references: [organizationId, hotelId, bookingId], onDelete: Restrict, onUpdate: Restrict)
+  latestChange HotelStayChange @relation("HotelStayPlanLatestChange", fields: [organizationId, hotelId, bookingId, inventoryRevision], references: [organizationId, hotelId, bookingId, inventoryRevision], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([organizationId, hotelId, bookingId])
+  @@unique([organizationId, hotelId, inventoryRevision])
+}
+
+// A staff-reviewed proposal is separate from guest consent, payment and actual
+// application of the corresponding room/night plan.
+model HotelStayProposal {
+  organizationId String
+  hotelId        String
+  proposalId     String @db.VarChar(128)
+  bookingId      String @db.VarChar(128)
+  version        Int
+  status         String @db.VarChar(16)
+  snapshot       Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  booking  HotelInventoryBooking @relation(fields: [organizationId, hotelId, bookingId], references: [organizationId, hotelId, bookingId], onDelete: Restrict, onUpdate: Restrict)
+  commands HotelStayProposalCommand[]
+
+  @@id([organizationId, hotelId, proposalId])
+  @@index([organizationId, hotelId, bookingId])
+}
+
+model HotelStayProposalCommand {
+  organizationId String
+  hotelId        String
+  commandId      String @db.VarChar(128)
+  proposalId     String @db.VarChar(128)
+  fingerprint    String @db.VarChar(64)
+  actorUserId    String
+  appliedVersion Int
+  command        Json
+  snapshot       Json
+  recordedAt     DateTime
+
+  proposal HotelStayProposal @relation(fields: [organizationId, hotelId, proposalId], references: [organizationId, hotelId, proposalId], onDelete: Restrict, onUpdate: Restrict)
+  actor    DashboardUser @relation("HotelStayProposalCommandActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([organizationId, hotelId, commandId])
+  @@unique([organizationId, hotelId, proposalId, appliedVersion])
 }
 
 model HotelSetupCategory {

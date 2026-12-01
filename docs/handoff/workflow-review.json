@@ -1,0 +1,188 @@
+{
+  "source_commit": "631a711f6098b9d0598e7b6191bb3f6f32404d06",
+  "archive_branch": "archive/hotel-work-2026-12-01",
+  "workflow_count": 127,
+  "push_workflow_count": 19,
+  "matching_push_workflows": [],
+  "review": [
+    {
+      "path": ".github/workflows/airbnb-callback-persistence-presentation.yml",
+      "branches": [
+        "agent/airbnb-callback-persistence-presentation"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/airbnb-white-label-connection.yml",
+      "branches": [
+        "agent/airbnb-white-label-connection-closure"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/booking-com-white-label-safe.yml",
+      "branches": [
+        "agent/booking-com-white-label-safe"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/canonical-engine-catalog-certification.yml",
+      "branches": [
+        "sprint/canonical-operational-contract-v1"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/channex-adapter-certification.yml",
+      "branches": [
+        "recovery/distribution-engine-v2-channex-lifecycle",
+        "release/channex-production-readiness"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/demo-center-direct-booking-parity.yml",
+      "branches": [
+        "agent/demo-center-commercial-stabilization-v1"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/direct-booking-direct-charges-v1-certification.yml",
+      "branches": [
+        "agent/direct-booking-direct-charges-v1"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/guest-journey-enterprise-e1-certification.yml",
+      "branches": [
+        "agent/apms-enterprise-guest-journey-e1-contract-schema"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/guest-journey-enterprise-e2-certification.yml",
+      "branches": [
+        "agent/apms-enterprise-guest-journey-e2-shadow"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/guest-journey-enterprise-e3-certification.yml",
+      "branches": [
+        "agent/apms-enterprise-guest-journey-e3-reconciler"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/guest-journey-enterprise-e4-certification.yml",
+      "branches": [
+        "agent/apms-enterprise-guest-journey-e4-coordination-intents"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/guest-journey-enterprise-e5-certification.yml",
+      "branches": [
+        "agent/apms-enterprise-guest-journey-e5-owner-runtime-access-evaluation"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/guest-journey-enterprise-e6-certification.yml",
+      "branches": [
+        "agent/apms-enterprise-guest-journey-e6-mission-control-bridge"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/ota-airbnb-host-confirmed-mapping.yml",
+      "branches": [
+        "agent/airbnb-host-confirmed-mapping-safe",
+        "agent/airbnb-mapping-channel-id-preflight-fix-safe"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/ota-connection-center-enterprise-certification.yml",
+      "branches": [
+        "main"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/ota-connection-reconciliation-e1-certification.yml",
+      "branches": [
+        "agent/ota-connection-reconciliation-e1"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/ota-connection-reconciliation-e2-certification.yml",
+      "branches": [
+        "agent/ota-connection-reconciliation-e2"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/railway-staging-config-certification.yml",
+      "branches": [
+        "recovery/distribution-engine-v2-channex-lifecycle"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    },
+    {
+      "path": ".github/workflows/stay-restrictions-removal.yml",
+      "branches": [
+        "agent/stay-restrictions-removal-v1"
+      ],
+      "branches-ignore": [],
+      "tags_only": false,
+      "matches_archive_branch": false
+    }
+  ],
+  "event_counts": {
+    "pull_request": 125,
+    "push": 19,
+    "workflow_dispatch": 56
+  },
+  "create_event_workflows": []
+}

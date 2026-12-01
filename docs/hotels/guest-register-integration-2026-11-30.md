@@ -1,5 +1,7 @@
 # Registro de huéspedes hoteleros — integración para revisión
 
+> **Dirección de producto actualizada el 1 de diciembre de 2026:** la asociación manual por reserva que describe este candidato es una limitación de la integración inicial. La [operación automática de hoteles](automation-direction-2026-12-01.md) requiere generar ese vínculo desde la reserva y sus estadías, sin una acción administrativa por cada huésped. Consulta, corrección y exportación siguen siendo herramientas de supervisión; el procedimiento manual de este documento no es el recorrido ordinario objetivo.
+
 **Fecha:** 30 de noviembre de 2026.
 
 **Jurisdicción inicial:** Puerto Rico (`US-PR`).

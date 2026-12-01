@@ -1,0 +1,238 @@
+{
+  "schema_version": 1,
+  "purpose": "Exact recovery of backend hotel work performed in this chat; archival source, not approved hotel production implementation.",
+  "repository": "freddiefernandezmaysonet-netizen/pin-go-backend",
+  "created_date": "2026-12-01",
+  "latest_archival_commit": "631a711f6098b9d0598e7b6191bb3f6f32404d06",
+  "latest_archival_tree": "fe14e1bd29a577e294efcbc8cd8b9ea0f89a5648",
+  "current_new_lab_baseline": "fbdd6f64653e0005287748bf468f4a93b8d6e6de",
+  "bundle": {
+    "file": "pin-go-backend-hotel-work.bundle",
+    "kind": "incremental Git bundle",
+    "size_bytes": 275629,
+    "sha256": "c0db68ae6efbc0ceafc35eae82948dbb70dd64f48f98ac3289ff38bf102ef833",
+    "prerequisite_commits": [
+      "f4606c48f42738e8a830335841e5ca6450f545a5",
+      "ae6fd907b03b7128271d217c325da71c23596d69",
+      "d5390e8caa6ed7f6d71c6dbee902ebc8156e7f35"
+    ],
+    "fetch_bases_used_for_independent_restore": [
+      "d5390e8caa6ed7f6d71c6dbee902ebc8156e7f35",
+      "fbdd6f64653e0005287748bf468f4a93b8d6e6de"
+    ],
+    "advertised_refs": [
+      {
+        "sha": "16e3e9c17a0c42ac308ad140e853b99d4a6c8f07",
+        "ref": "refs/heads/feat/hotel-guest-register-contract"
+      },
+      {
+        "sha": "e3d90cd7deb66e62d656eae7406c60a495855691",
+        "ref": "refs/heads/feat/hotel-guest-register-persistence"
+      },
+      {
+        "sha": "3c55de20e2f84433259cf802dc5eb3a994d6025b",
+        "ref": "refs/heads/feat/hotel-inventory-contract"
+      },
+      {
+        "sha": "3b29b86207d68eabafe44650f681db9ae195f9ae",
+        "ref": "refs/heads/feat/hotel-inventory-persistence"
+      },
+      {
+        "sha": "a66058ff9b761b3e4b06cb520c76f9e886535eb9",
+        "ref": "refs/heads/feat/hotel-room-access-lab"
+      },
+      {
+        "sha": "2012e4c2c891f3ce8b4596becc935bd7d88f0ba8",
+        "ref": "refs/heads/feat/hotel-stay-changes"
+      },
+      {
+        "sha": "6ea5dde089845fbbc39531261ca6a1c2d8ea6ad2",
+        "ref": "refs/heads/feat/hotel-stay-proposals"
+      },
+      {
+        "sha": "e7a7aeae9eed2d24820bb798f236d597b1ac299d",
+        "ref": "refs/heads/feat/managed-hotel-setup-foundation"
+      },
+      {
+        "sha": "631a711f6098b9d0598e7b6191bb3f6f32404d06",
+        "ref": "refs/heads/fix/hotel-automation-direction"
+      },
+      {
+        "sha": "53352c2e3b6c5b43cc957d168b2adcb8b67ba4c4",
+        "ref": "refs/heads/test/hotel-commercial-sandbox-certification"
+      }
+    ]
+  },
+  "all_local_hotel_and_lab_refs": [
+    {
+      "branch": "feat/hotel-commercial-offers",
+      "local_commit": "ae6fd907b03b7128271d217c325da71c23596d69",
+      "local_tree": "df7fb596c91af15383041157e71fa18cc255367c",
+      "github_branch_commit": "ae6fd907b03b7128271d217c325da71c23596d69",
+      "github_tree": "df7fb596c91af15383041157e71fa18cc255367c",
+      "status_before_handoff": "exact_commit_published",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/feat/hotel-commercial-offers"
+    },
+    {
+      "branch": "feat/hotel-guest-register-contract",
+      "local_commit": "16e3e9c17a0c42ac308ad140e853b99d4a6c8f07",
+      "local_tree": "a4b4ecb6bd257fd3121dad5ae702c7bd082ec48d",
+      "github_branch_commit": "0fd536cb16522cfeceeecb5f1ef9a3faea247091",
+      "github_tree": "a4b4ecb6bd257fd3121dad5ae702c7bd082ec48d",
+      "status_before_handoff": "same_content_published_with_different_commit",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/feat/hotel-guest-register-contract"
+    },
+    {
+      "branch": "feat/hotel-guest-register-persistence",
+      "local_commit": "e3d90cd7deb66e62d656eae7406c60a495855691",
+      "local_tree": "33bcda74774bd9ea99cc579ad6d69df2ff064deb",
+      "github_branch_commit": "b6516fe996f6c9102e3a40917656727c6732a3f8",
+      "github_tree": "33bcda74774bd9ea99cc579ad6d69df2ff064deb",
+      "status_before_handoff": "same_content_published_with_different_commit",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/feat/hotel-guest-register-persistence"
+    },
+    {
+      "branch": "feat/hotel-inventory-contract",
+      "local_commit": "3c55de20e2f84433259cf802dc5eb3a994d6025b",
+      "local_tree": "da191b50b8aac0eba0b6ce819ad705dd7685ab17",
+      "github_branch_commit": null,
+      "github_tree": null,
+      "status_before_handoff": "local_branch_not_published",
+      "github_url": null
+    },
+    {
+      "branch": "feat/hotel-inventory-persistence",
+      "local_commit": "3b29b86207d68eabafe44650f681db9ae195f9ae",
+      "local_tree": "bc71b61531ad9d94c74da73763069f60b811672e",
+      "github_branch_commit": null,
+      "github_tree": null,
+      "status_before_handoff": "local_branch_not_published",
+      "github_url": null
+    },
+    {
+      "branch": "feat/hotel-room-access-lab",
+      "local_commit": "a66058ff9b761b3e4b06cb520c76f9e886535eb9",
+      "local_tree": "feba36dcdcfc98642906497adbd9c0f18e5dab01",
+      "github_branch_commit": null,
+      "github_tree": null,
+      "status_before_handoff": "local_branch_not_published",
+      "github_url": null
+    },
+    {
+      "branch": "feat/hotel-stay-changes",
+      "local_commit": "2012e4c2c891f3ce8b4596becc935bd7d88f0ba8",
+      "local_tree": "7eef8ab14b41311ffd98fa83d342b44b20ba6fa6",
+      "github_branch_commit": null,
+      "github_tree": null,
+      "status_before_handoff": "local_branch_not_published",
+      "github_url": null
+    },
+    {
+      "branch": "feat/hotel-stay-proposals",
+      "local_commit": "6ea5dde089845fbbc39531261ca6a1c2d8ea6ad2",
+      "local_tree": "23bb5342be6207d223531a525cde3f88404feb80",
+      "github_branch_commit": null,
+      "github_tree": null,
+      "status_before_handoff": "local_branch_not_published",
+      "github_url": null
+    },
+    {
+      "branch": "feat/managed-hotel-setup-foundation",
+      "local_commit": "e7a7aeae9eed2d24820bb798f236d597b1ac299d",
+      "local_tree": "af21b351a14dd4c5b377a3539f1339c1eb7d4b14",
+      "github_branch_commit": "e7a7aeae9eed2d24820bb798f236d597b1ac299d",
+      "github_tree": "af21b351a14dd4c5b377a3539f1339c1eb7d4b14",
+      "status_before_handoff": "exact_commit_published",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/feat/managed-hotel-setup-foundation"
+    },
+    {
+      "branch": "fix/hotel-automation-direction",
+      "local_commit": "631a711f6098b9d0598e7b6191bb3f6f32404d06",
+      "local_tree": "fe14e1bd29a577e294efcbc8cd8b9ea0f89a5648",
+      "github_branch_commit": null,
+      "github_tree": null,
+      "status_before_handoff": "local_branch_not_published",
+      "github_url": null
+    },
+    {
+      "branch": "fix/hotel-billing-concurrent-webhooks",
+      "local_commit": "d5390e8caa6ed7f6d71c6dbee902ebc8156e7f35",
+      "local_tree": "e11e5ebc35b16db95abe8b4c86681e1a46260b2a",
+      "github_branch_commit": "d5390e8caa6ed7f6d71c6dbee902ebc8156e7f35",
+      "github_tree": "e11e5ebc35b16db95abe8b4c86681e1a46260b2a",
+      "status_before_handoff": "exact_commit_published",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/fix/hotel-billing-concurrent-webhooks"
+    },
+    {
+      "branch": "release/managed-hotel-on-production-06c89bf",
+      "local_commit": "4b854ff0fd0af0e0e9f6eb1d8a1e391ef4714ecc",
+      "local_tree": "487e2a0254f3ea2eed1335a7f187eee0e3f356c3",
+      "github_branch_commit": "4b854ff0fd0af0e0e9f6eb1d8a1e391ef4714ecc",
+      "github_tree": "487e2a0254f3ea2eed1335a7f187eee0e3f356c3",
+      "status_before_handoff": "exact_commit_published",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/release/managed-hotel-on-production-06c89bf"
+    },
+    {
+      "branch": "test/hotel-commercial-sandbox-certification",
+      "local_commit": "53352c2e3b6c5b43cc957d168b2adcb8b67ba4c4",
+      "local_tree": "46000dfa1af628bcab20c0b4789903b94b829a86",
+      "github_branch_commit": "53352c2e3b6c5b43cc957d168b2adcb8b67ba4c4",
+      "github_tree": "46000dfa1af628bcab20c0b4789903b94b829a86",
+      "status_before_handoff": "exact_commit_published",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/test/hotel-commercial-sandbox-certification"
+    },
+    {
+      "branch": "lab/multiroom-from-production-fbdd6f6",
+      "local_commit": "fbdd6f64653e0005287748bf468f4a93b8d6e6de",
+      "local_tree": "6147cf2141adbd0800fdba167e84b71be381d25b",
+      "github_branch_commit": "fbdd6f64653e0005287748bf468f4a93b8d6e6de",
+      "github_tree": "6147cf2141adbd0800fdba167e84b71be381d25b",
+      "status_before_handoff": "exact_commit_published",
+      "github_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/tree/lab/multiroom-from-production-fbdd6f6"
+    }
+  ],
+  "important_original_commits_retained_in_history": [
+    "16e3e9c17a0c42ac308ad140e853b99d4a6c8f07",
+    "e3d90cd7deb66e62d656eae7406c60a495855691",
+    "31a398f3c18e2874c3ccc0d9a4cfffc682832dd5",
+    "a66058ff9b761b3e4b06cb520c76f9e886535eb9",
+    "3c55de20e2f84433259cf802dc5eb3a994d6025b",
+    "3b29b86207d68eabafe44650f681db9ae195f9ae",
+    "2012e4c2c891f3ce8b4596becc935bd7d88f0ba8",
+    "6ea5dde089845fbbc39531261ca6a1c2d8ea6ad2",
+    "631a711f6098b9d0598e7b6191bb3f6f32404d06"
+  ],
+  "restoration_verified": {
+    "missing_after_restore": [],
+    "restored_branch_count": 14,
+    "latest_commit": "631a711f6098b9d0598e7b6191bb3f6f32404d06",
+    "latest_tree": "fe14e1bd29a577e294efcbc8cd8b9ea0f89a5648",
+    "fsck_returncode": 0
+  },
+  "snapshot_payload": {
+    "base_commit": "b6516fe996f6c9102e3a40917656727c6732a3f8",
+    "base_tree": "33bcda74774bd9ea99cc579ad6d69df2ff064deb",
+    "target_tree": "fe14e1bd29a577e294efcbc8cd8b9ea0f89a5648",
+    "changed_paths": 52,
+    "note": "The API preparation JSON is not a recovery prerequisite; the exact source tree is published as the archive branch and original commits are preserved by the bundle."
+  },
+  "github_archive": {
+    "branch": "archive/hotel-work-2026-12-01",
+    "commit_parent": "b6516fe996f6c9102e3a40917656727c6732a3f8",
+    "source_tree_verified_via_github_api": "fe14e1bd29a577e294efcbc8cd8b9ea0f89a5648",
+    "extra_paths_prefix": "docs/handoff/",
+    "canonical_handoff_url": "https://github.com/freddiefernandezmaysonet-netizen/pin-go-backend/blob/lab/multiroom-from-production-fbdd6f6/HANDOFF.md",
+    "frontend_archive_commit": "d9fe61ceff8e17aaa2526fb26692255fa73b1410",
+    "status": "historical archive; not a completed approved hotel implementation"
+  },
+  "qa_evidence": {
+    "index": "evidence/INDEX.md",
+    "archive": "evidence/qa-evidence-2026-12-01.zip",
+    "manifest": "evidence/qa-evidence-manifest.json",
+    "archive_sha256": "e528719d4eb7010cd74f105bbddd60e21f8120d03d9e04dfed59d5d704925f16",
+    "source_artifact_count": 95,
+    "png_count": 51,
+    "text_artifact_count": 44,
+    "note": "Historical evidence; 16 script copies sanitized for local passwords and loopback PostgreSQL URIs. Not approved production instructions."
+  }
+}

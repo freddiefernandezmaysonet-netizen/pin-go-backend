@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.hotel-stay-changes.json",
+  "include": [
+    "src/hotel-inventory/**/*.ts",
+    "src/hotel-inventory-persistence/**/*.ts",
+    "src/hotel-stay-changes/**/*.ts",
+    "src/hotel-stay-proposals/**/*.ts",
+    "src/routes/hotel-stay-proposals.routes.ts",
+    "src/routes/hotel-stay-proposals.routes.test.ts",
+    "tests/hotel-inventory*.ts",
+    "tests/hotel-stay-changes*.ts",
+    "tests/hotel-stay-proposals*.ts"
+  ]
+}

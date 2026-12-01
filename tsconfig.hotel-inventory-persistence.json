@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.hotel-inventory.json",
+  "include": [
+    "src/hotel-inventory/**/*.ts",
+    "src/hotel-inventory-persistence/**/*.ts",
+    "tests/hotel-inventory*.ts"
+  ]
+}
