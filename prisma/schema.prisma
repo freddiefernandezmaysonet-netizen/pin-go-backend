@@ -229,6 +229,7 @@ model OrganizationInvitation {
 }
 
 model Property {
+  roomCategories PropertyRoomCategory[]
   directDiscountConfig DirectBookingDiscountConfig?
   directPricingSnapshots DirectBookingPricingSnapshot[]
 
@@ -3894,4 +3895,22 @@ model ReservationRoomStay {
   occupants Int
   @@unique([snapshotId, lineId])
   @@index([reservationId])
+}
+
+model PropertyRoomCategory {
+  id String @id @default(cuid())
+  propertyId String
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  name String
+  maxOccupants Int
+  rooms PropertyRoom[]
+  @@unique([propertyId, name])
+}
+
+model PropertyRoom {
+  id String @id @default(cuid())
+  categoryId String
+  category PropertyRoomCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  label String
+  @@unique([categoryId, label])
 }

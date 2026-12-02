@@ -26,5 +26,10 @@ try {
         timezone: "America/Puerto_Rico", checkInTime: "16:00", checkOutTime: "12:00",
         baseNightlyRate: 100, cleaningFee: 30, maxGuests: 4 },
     });
+    await tx.propertyRoomCategory.upsert({
+      where: { propertyId_name: { propertyId: "multiroom-lab-parador", name: "Doble" } },
+      update: {}, create: { propertyId: "multiroom-lab-parador", name: "Doble", maxOccupants: 2,
+        rooms: { create: [{ label: "101" }, { label: "102" }] } },
+    });
   });
 } finally { await db.$disconnect(); }

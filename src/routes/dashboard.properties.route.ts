@@ -260,6 +260,8 @@ dashboardPropertiesRouter.get(
           id: true,
           name: true,
           status: true,
+          roomCategories: { orderBy: { name: "asc" }, select: { id: true, name: true, maxOccupants: true,
+            rooms: { orderBy: { label: "asc" }, select: { id: true, label: true } } } },
           locks: {
             where: { isActive: true },
             select: { id: true },
@@ -292,6 +294,7 @@ dashboardPropertiesRouter.get(
         return {
           id: p.id,
           name: p.name,
+          roomCategories: p.roomCategories,
           locks: p.locks.length,
           activeReservations: operationalReservations.length,
           pms: firstRes?.externalProvider ?? firstRes?.source ?? "manual",
