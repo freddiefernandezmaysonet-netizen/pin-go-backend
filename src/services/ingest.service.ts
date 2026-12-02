@@ -394,6 +394,12 @@ export async function ingestReservation(p: IngestPayload, paidRoomHold?: { snaps
 
     const ensured = await ensureGuestToken(tx as any, reservation.id, guestTokenExpiresAt);
 
+    if (paidRoomHold) {
+      return { reservationId: reservation.id, reservationNumber: reservation.reservationNumber,
+        guestToken: ensured.guestToken, didChange, cleaningConfirmation: null,
+        warning: "Room-specific access pending readiness and lock mapping." };
+    }
+
     const lock = await tx.lock.findFirst({
       where: { propertyId: reservation.propertyId, isActive: true },
       orderBy: { createdAt: "asc" },

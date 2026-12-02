@@ -11,7 +11,34 @@ export async function holdParadorRooms(db: PrismaClient,
       categoryIds: Array.isArray(data.roomSelection) ? data.roomSelection.map(line =>
         line && typeof line === "object" && "categoryId" in line ? line.categoryId : null) : undefined }, tx);
     if (!result.available) return null;
-    return tx.directBookingPricingSnapshot.create({ data: { ...data, heldRooms: count, holdAccountId: account } });
+    const selection = data.roomSelection;
+    if (!Array.isArray(selection) || selection.length !== count) return null;
+    const overlap = { checkIn: { lt: data.checkOut }, checkOut: { gt: data.checkIn } };
+    const rooms = await tx.propertyRoom.findMany({
+      where: { category: { propertyId: data.propertyId }, stays: { none: {
+        reservation: { status: "ACTIVE", ...overlap },
+      } } }, orderBy: [{ label: "asc" }, { id: "asc" }],
+      select: { id: true, categoryId: true },
+    });
+    const holds = await tx.directBookingPricingSnapshot.findMany({
+      where: { propertyId: data.propertyId, heldRooms: { gt: 0 }, ...overlap }, select: { roomSelection: true },
+    });
+    const occupied = new Set<string>();
+    for (const hold of holds) {
+      if (!Array.isArray(hold.roomSelection)) continue;
+      for (const line of hold.roomSelection) {
+        if (line && typeof line === "object" && "roomId" in line && typeof line.roomId === "string") occupied.add(line.roomId);
+      }
+    }
+    const assigned = [];
+    for (const line of selection) {
+      if (!line || typeof line !== "object" || !("categoryId" in line)) return null;
+      const room = rooms.find(r => r.categoryId === line.categoryId && !occupied.has(r.id));
+      if (!room) return null;
+      occupied.add(room.id);
+      assigned.push({ ...line, roomId: room.id });
+    }
+    return tx.directBookingPricingSnapshot.create({ data: { ...data, roomSelection: assigned, heldRooms: count, holdAccountId: account } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }
 

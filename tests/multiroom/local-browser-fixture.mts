@@ -55,10 +55,11 @@ app.post('/simulate-payment',async (_req,res)=>{
  const good=await send(process.env.STRIPE_WEBHOOK_SECRET);const body=await good.text();console.log('SIGNED EVENT',good.status,body);
  if(!good.ok)return res.status(500).send(body);
  const replay=await send(process.env.STRIPE_WEBHOOK_SECRET);assert.equal(replay.status,200);
- const reservations=await db.reservation.findMany({where:{propertyId:prop.id},include:{roomStays:true}});
+ const reservations=await db.reservation.findMany({where:{propertyId:prop.id},include:{roomStays:{include:{room:true}}}});
  assert.equal(reservations.length,sequence);
  const booking=reservations.find(row=>row.stripeCheckoutSessionId===session.id);
  assert.ok(booking);
+ assert.deepEqual(booking.roomStays.map(stay=>stay.room?.label).sort(),sequence===1?["101","201"]:[sequence===2?"101":"102"]);
  assert.equal(booking.roomStays.length,sequence===1?2:1);
  assert.deepEqual(booking.roomStays.map(stay=>stay.categoryId).sort(),(sequence===1?[category.id,suite.id]:[category.id]).sort());
  assert.equal(booking.paymentState,'PAID');

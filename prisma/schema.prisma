@@ -3885,6 +3885,9 @@ model MessageDeliveryReceipt {
 }
 
 model ReservationRoomStay {
+  roomId String?
+  room PropertyRoom? @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  @@index([roomId])
   id String @id @default(cuid())
   reservationId String
   reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
@@ -3910,6 +3913,7 @@ model PropertyRoomCategory {
 }
 
 model PropertyRoom {
+  stays ReservationRoomStay[]
   id String @id @default(cuid())
   categoryId String
   category PropertyRoomCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)

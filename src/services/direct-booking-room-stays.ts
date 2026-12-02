@@ -17,7 +17,7 @@ export function confirmedRoomStays(
       throw new Error("INVALID_ROOM_SELECTION_LINE");
     }
     seen.add(line.lineId);
-    return { snapshotId: snapshot.id, lineId: line.lineId as string,
+    return { ...(typeof line.roomId === "string" ? { roomId: line.roomId } : {}), snapshotId: snapshot.id, lineId: line.lineId as string,
       categoryId: line.categoryId as string, occupants: line.occupants as number };
   });
   if (stays.reduce((sum, stay) => sum + stay.occupants, 0) !== guestCount) {
