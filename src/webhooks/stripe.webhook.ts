@@ -1,3 +1,4 @@
+import { expireParadorHold } from "../services/parador-checkout-hold.service.js";
 import { haasPriceIds } from "../services/signup-pricing.service.js";
 import { recordHaasPayment } from "../services/haas-admin.service.js";
 import { persistSubscriptionWithGrace } from "../services/subscription-grace.service.js";
@@ -113,6 +114,16 @@ export function registerStripeWebhook(app: Express) {
         }
 
         switch (event.type) {
+          case "checkout.session.expired": {
+            const session = event.data.object as Stripe.Checkout.Session;
+            const meta = session.metadata;
+            if (!event.livemode && event.account && session.status === "expired" &&
+                session.payment_status === "unpaid" && meta?.flow === "direct_booking" &&
+                meta.pricingSnapshotId && meta.propertyId) {
+              await expireParadorHold(prisma, meta.pricingSnapshotId, session.id, meta.propertyId, event.account);
+            }
+            break;
+          }
           case "checkout.session.completed": {
             const session = event.data.object as Stripe.Checkout.Session;
 
@@ -132,7 +143,7 @@ export function registerStripeWebhook(app: Express) {
            const flow = String(session.metadata?.flow ?? "").trim();
 
            if (flow === "direct_booking") {
-             const reservation = await handleDirectBookingCheckoutCompleted(session);
+             const reservation = await handleDirectBookingCheckoutCompleted(session, event.account);
 
              console.log("✅ direct booking reservation completed", {
                sessionId: session.id,

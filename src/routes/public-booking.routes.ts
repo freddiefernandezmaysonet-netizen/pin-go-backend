@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { submitHeldCheckout } from "../services/parador-checkout-recovery.js";
+import { holdParadorRooms } from "../services/parador-checkout-hold.service.js";
+import { isParadorLab, paradorSelection } from "../services/direct-booking-parador-lab.js";
 import { bookingCampaignMetadata } from "../services/direct-booking-attribution.js";
 import { calculateDiscountedDirectQuote } from "../services/direct-booking-discounted-quote.service";
 import { buildCheckoutStatusRouter } from "./public-booking.checkout-status.routes.js";
@@ -1104,6 +1108,7 @@ return res.json({
   publicBrand,
   property: {
     ...property,
+    ...(isParadorLab(property.id) ? { doubleRoomCapacity: 2 } : {}),
     pinAIEnabled: await guestPinAIInformationEnabled(prisma, process.env, {
       propertyId: property.id, organizationId: property.organizationId,
     }),
@@ -1226,6 +1231,7 @@ publicBookingRouter.post("/blocked-dates", async (req, res) => {
     }
 
     const result = await getPropertyBlockedDateKeys({
+      doubleRoomCalendar: isParadorLab(property.id),
       propertyId: property.id,
       from: start,
       to: end,
@@ -1293,7 +1299,12 @@ publicBookingRouter.post("/check-availability", async (req, res) => {
       });
     }
 
+    const requestedRooms = isParadorLab(property.id) ? req.body.roomCount ?? 1 : undefined;
+    if (requestedRooms !== undefined && requestedRooms !== 1 && requestedRooms !== 2) {
+      return res.status(400).json({ ok: false, error: "INVALID_ROOM_COUNT" });
+    }
     const availability = await checkPropertyAvailability({
+      requestedDoubleRooms: requestedRooms,
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
@@ -1474,7 +1485,10 @@ publicBookingRouter.post("/quote", async (req, res) => {
       });
     }
 
+    const roomSelection = paradorSelection(property.id, req.body.roomCount, req.body.guestCount);
+    if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
     const pricing = await calculateDiscountedDirectQuote({
+      roomCount: roomSelection.length || 1,
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
@@ -1707,7 +1721,12 @@ if (stayDates.checkIn >= stayDates.checkOut) {
   });
 }
 
+    const requestedRooms = isParadorLab(property.id) ? req.body.roomCount ?? 1 : undefined;
+    if (requestedRooms !== undefined && requestedRooms !== 1 && requestedRooms !== 2) {
+      return res.status(400).json({ ok: false, error: "INVALID_ROOM_COUNT" });
+    }
     const availability = await checkPropertyAvailability({
+      requestedDoubleRooms: requestedRooms,
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
@@ -1753,7 +1772,10 @@ const cleanSelectedAmenityIds = Array.isArray(selectedAmenityIds)
   ? selectedAmenityIds.map((id) => String(id)).filter(Boolean)
   : [];
 
+const roomSelection = paradorSelection(property.id, req.body.roomCount, totalGuests);
+if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
 const pricing = await calculateDiscountedDirectQuote({
+  roomCount: roomSelection.length || 1,
   propertyId: property.id,
   checkIn: stayDates.checkIn,
   checkOut: stayDates.checkOut,
@@ -1887,11 +1909,14 @@ const guestAcceptedSecurePreCheckinRequirementText =
 
     const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
-    const pricingSnapshot = await prisma.directBookingPricingSnapshot.create({ data: {
+    const snapshotData = {
       propertyId: property.id, checkIn: stayDates.checkIn, checkOut: stayDates.checkOut,
       pricing: JSON.parse(JSON.stringify(pricing)),
-    } });
-    const session = await stripe.checkout.sessions.create({
+      ...(roomSelection.length ? { roomSelection } : {}),
+    };
+    const snapshotId = roomSelection.length ? randomUUID() :
+      (await prisma.directBookingPricingSnapshot.create({ data: snapshotData })).id;
+    const checkoutParams: Stripe.Checkout.SessionCreateParams = {
   mode: "payment",
   locale: normalizedPreferredLanguage,
   ...(propertyProtectionEnabled
@@ -1951,7 +1976,7 @@ const guestAcceptedSecurePreCheckinRequirementText =
         adults: String(adultsCount),
         children: String(childrenCount),
         nights: String(nights),
-        pricingSnapshotId: pricingSnapshot.id,
+        pricingSnapshotId: snapshotId,
         cleaningFee: String(pricing.cleaningFee),
         amenitiesTotal: String(pricing.amenitiesTotal),
         selectedAmenityIds: JSON.stringify(cleanSelectedAmenityIds),
@@ -1992,7 +2017,18 @@ const guestAcceptedSecurePreCheckinRequirementText =
           cancellationPolicySnapshot.freeCancellationHoursBeforeCheckIn
         ),
       },
-    });
+    };
+    let session;
+    if (roomSelection.length) {
+      checkoutParams.expires_at = Math.floor(Date.now() / 1000) + 3600;
+      const hold = await holdParadorRooms(prisma, { ...snapshotData, id: snapshotId,
+        pendingCheckout: JSON.parse(JSON.stringify(checkoutParams)) }, roomSelection.length, connectedAccountId);
+      if (!hold) return res.status(409).json({ ok: false,
+        error: "Property is not available for the selected dates" });
+      session = await submitHeldCheckout(prisma, hold, stripe, true);
+    } else {
+      session = await stripe.checkout.sessions.create(checkoutParams);
+    }
 
     return res.json({
       ok: true,

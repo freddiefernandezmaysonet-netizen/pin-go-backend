@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { paradorSelection } from "./direct-booking-parador-lab.js";
+import { confirmedRoomStays } from "./direct-booking-room-stays.js";
+
+test("only the configured lab checkout can produce room stays", () => {
+  const previous = { ...process.env };
+  try {
+    process.env.NODE_ENV = "test";
+    process.env.STRIPE_SECRET_KEY = "sk_test_synthetic";
+    process.env.MULTIROOM_LAB_PROPERTY_ID = "parador";
+    const lines = paradorSelection("parador", 2, 3);
+    assert.deepEqual(lines?.map(line => line.occupants), [2, 1]);
+    assert.equal(confirmedRoomStays({ id: "quote", roomSelection: lines }, "paid", 3).length, 2);
+    for (const guests of [1, 5]) assert.equal(paradorSelection("parador", 2, guests), null);
+    assert.equal(paradorSelection("other", 2, 3), null);
+    assert.deepEqual(paradorSelection("other", undefined, undefined), []);
+    process.env.NODE_ENV = "production";
+    assert.equal(paradorSelection("parador", 2, 3), null);
+  } finally {
+    for (const key of ["NODE_ENV", "STRIPE_SECRET_KEY", "MULTIROOM_LAB_PROPERTY_ID"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});

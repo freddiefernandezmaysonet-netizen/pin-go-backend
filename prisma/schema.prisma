@@ -3839,6 +3839,11 @@ model DirectBookingDiscountConfig {
 }
 
 model DirectBookingPricingSnapshot {
+  heldRooms Int @default(0)
+  holdAccountId String?
+  holdSessionId String? @unique
+  pendingCheckout Json?
+  @@index([propertyId, heldRooms, checkIn, checkOut])
   roomSelection Json?
   roomStays ReservationRoomStay[]
   id String @id @default(cuid())

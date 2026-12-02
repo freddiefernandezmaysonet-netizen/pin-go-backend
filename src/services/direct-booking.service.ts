@@ -1,3 +1,5 @@
+import { consumeParadorHold } from "./parador-checkout-hold.service.js";
+import { isParadorLab } from "./direct-booking-parador-lab.js";
 import { confirmedRoomStays } from "./direct-booking-room-stays.js";
 import { paidBookingAttribution } from "./direct-booking-attribution.js";
 import { validatePaidPricingSnapshot } from "./direct-booking-pricing-snapshot.policy";
@@ -468,7 +470,7 @@ function getCancellationRefundRulesForEmail(snapshot: any) {
 }
 
 export async function handleDirectBookingCheckoutCompleted(
-  session: Stripe.Checkout.Session
+  session: Stripe.Checkout.Session, eventAccount?: string
 ) {
   if (session.metadata?.flow !== "direct_booking") {
     return null;
@@ -719,7 +721,21 @@ if (
     throw new Error("DIRECT_BOOKING_PROPERTY_NOT_FOUND_OR_NOT_PUBLIC");
   }
 
-  const availability = await checkPropertyAvailability({
+const pricingSnapshotId = session.metadata?.pricingSnapshotId;
+const pricingSnapshot = pricingSnapshotId ? await prisma.directBookingPricingSnapshot.findUnique({
+  where: { id: pricingSnapshotId },
+}) : null;
+  const heldCheckout = Boolean(pricingSnapshot?.holdAccountId);
+  if (heldCheckout && (pricingSnapshot?.holdSessionId !== session.id ||
+      pricingSnapshot?.holdAccountId !== session.metadata?.stripeConnectedAccountId ||
+      eventAccount !== pricingSnapshot?.holdAccountId ||
+      !pricingSnapshot?.heldRooms || session.payment_status !== "paid")) {
+    throw new Error("PARADOR_CHECKOUT_HOLD_MISMATCH");
+  }
+  // The inventory decision for a held checkout was committed before payment.
+  const availability = heldCheckout ? { available: true } : await checkPropertyAvailability({
+    requestedDoubleRooms: Array.isArray(pricingSnapshot?.roomSelection) && isParadorLab(property.id)
+      ? pricingSnapshot.roomSelection.length : undefined,
     propertyId: property.id,
     checkIn,
     checkOut,
@@ -942,10 +958,6 @@ if (propertyProtectionRequired) {
 }
 
 const selectedAmenityIds = parseSelectedAmenityIds(session);
-const pricingSnapshotId = session.metadata?.pricingSnapshotId;
-const pricingSnapshot = pricingSnapshotId ? await prisma.directBookingPricingSnapshot.findUnique({
-  where: { id: pricingSnapshotId },
-}) : null;
 // Legacy sessions retain their existing path. New checkouts never reprice after payment.
 const pricingBreakdown = pricingSnapshotId
   ? validatePaidPricingSnapshot(pricingSnapshot, { propertyId: property.id, checkIn, checkOut,
@@ -1005,7 +1017,7 @@ const pricingBreakdownJson = JSON.parse(
   JSON.stringify(pricingBreakdown)
 ) as Prisma.InputJsonValue;
 
-const updatedReservation = await prisma.reservation.update({
+const saveReservation = prisma.reservation.update({
   where: {
     id: ingestResult.reservationId,
   },
@@ -1071,6 +1083,10 @@ const updatedReservation = await prisma.reservation.update({
   identityVerificationRequiredSnapshot: true,
 },
 });
+
+const updatedReservation = heldCheckout && pricingSnapshot
+  ? await consumeParadorHold(prisma, pricingSnapshot.id, session.id, property.id, roomStays.length, saveReservation)
+  : await saveReservation;
 
 await captureDirectPinAIFee(prisma, updatedReservation.id, session.metadata);
 

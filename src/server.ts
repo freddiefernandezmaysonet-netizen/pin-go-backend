@@ -1,3 +1,6 @@
+import { recoverPendingCheckouts } from "./services/parador-checkout-recovery.js";
+import { isParadorLab } from "./services/direct-booking-parador-lab.js";
+import checkoutStripe from "./billing/stripe";
 import { adminHaasRouter } from "./routes/admin.haas.routes.js";
 import "dotenv/config";
 import { buildCleanerAccountRouter } from "./routes/cleaner-account.routes.js";
@@ -468,4 +471,17 @@ export default app;
 // =====================
 app.listen(PORT, () => {
   console.log(`🚀 Pin&Go API running on port ${PORT}`);
+  const propertyId = process.env.MULTIROOM_LAB_PROPERTY_ID;
+  if (propertyId && isParadorLab(propertyId)) {
+    let running = false;
+    const recover = async () => {
+      if (running) return;
+      running = true;
+      try { await recoverPendingCheckouts(prisma, checkoutStripe, propertyId); }
+      catch { console.warn("PARADOR_CHECKOUT_RECOVERY_UNAVAILABLE"); }
+      finally { running = false; }
+    };
+    void recover();
+    setInterval(recover, 60000).unref();
+  }
 });

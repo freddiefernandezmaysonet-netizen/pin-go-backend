@@ -6,7 +6,7 @@ import {
 } from "@prisma/client";
 
 const prisma = new PrismaClient();
-type AvailabilityClient = Pick<Prisma.TransactionClient, "reservation" | "reservationModification" | "propertyBlockedDate">;
+type AvailabilityClient = Pick<Prisma.TransactionClient, "reservation" | "reservationModification" | "propertyBlockedDate" | "directBookingPricingSnapshot">;
 
 function toDateKey(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -45,10 +45,43 @@ function eachNightDateKeys(checkIn: Date, checkOut: Date) {
   return dates;
 }
 
+const paradorLocalDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Puerto_Rico" });
+function paradorNights(checkIn: Date, checkOut: Date) {
+  return eachNightDateKeys(new Date(paradorLocalDate.format(checkIn)), new Date(paradorLocalDate.format(checkOut)));
+}
+
+// Each active booking consumes capacity on occupied nights only. Treat a
+// reservation without a room breakdown as exclusive use of the parador.
+function occupiedDoubleRooms(reservations: Array<{
+  checkIn: Date; checkOut: Date; _count: { roomStays: number };
+}>) {
+  const nights = new Map<string, number>();
+  for (const reservation of reservations) {
+    for (const key of paradorNights(reservation.checkIn, reservation.checkOut)) {
+      nights.set(key, (nights.get(key) ?? 0) + (reservation._count.roomStays || 2));
+    }
+  }
+  return nights;
+}
+
+async function addCheckoutHolds(client: AvailabilityClient, occupied: Map<string, number>,
+  propertyId: string, from: Date, to: Date) {
+  const holds = await client.directBookingPricingSnapshot.findMany({
+    where: { propertyId, heldRooms: { gt: 0 }, checkIn: { lt: to }, checkOut: { gt: from } },
+    select: { heldRooms: true, checkIn: true, checkOut: true },
+  });
+  for (const hold of holds) {
+    for (const night of paradorNights(hold.checkIn, hold.checkOut)) {
+      occupied.set(night, (occupied.get(night) ?? 0) + hold.heldRooms);
+    }
+  }
+}
+
 export async function checkPropertyAvailability(input: {
   propertyId: string;
   checkIn: Date;
   checkOut: Date;
+  requestedDoubleRooms?: number;
   excludeReservationId?: string;
   excludeReservationModificationId?: string;
 }, client: AvailabilityClient = prisma) {
@@ -76,8 +109,7 @@ export async function checkPropertyAvailability(input: {
     throw new Error("checkOut must be after checkIn");
   }
 
-  const reservationConflict = await client.reservation.findFirst({
-    where: {
+  const reservationWhere = {
       propertyId,
       status: ReservationStatus.ACTIVE,
       ...(excludeReservationId
@@ -89,23 +121,40 @@ export async function checkPropertyAvailability(input: {
       checkOut: {
         gt: checkIn,
       },
-    },
-    select: {
-      id: true,
-      checkIn: true,
-      checkOut: true,
-      status: true,
-    },
-  });
-
-  if (reservationConflict) {
-    return {
-      available: false,
-      conflict: {
-        type: "RESERVATION",
-        ...reservationConflict,
-      },
     };
+  if (input.requestedDoubleRooms !== undefined) {
+    const count = input.requestedDoubleRooms;
+    if (count !== 1 && count !== 2) throw new Error("INVALID_ROOM_COUNT");
+    const rows = await client.reservation.findMany({ where: reservationWhere, select: {
+      checkIn: true, checkOut: true, _count: { select: { roomStays: true } },
+    } });
+    // Overlap query may include a longer reservation. Count only requested nights.
+    const requested = paradorNights(checkIn, checkOut);
+    const occupied = occupiedDoubleRooms(rows);
+    await addCheckoutHolds(client, occupied, propertyId, checkIn, checkOut);
+    if (requested.some(key => (occupied.get(key) ?? 0) + count > 2)) {
+      return { available: false, conflict: { type: "ROOM_CAPACITY" } };
+    }
+  } else {
+    const reservationConflict = await client.reservation.findFirst({
+      where: reservationWhere,
+      select: {
+        id: true,
+        checkIn: true,
+        checkOut: true,
+        status: true,
+      },
+    });
+
+    if (reservationConflict) {
+      return {
+        available: false,
+        conflict: {
+          type: "RESERVATION",
+          ...reservationConflict,
+        },
+      };
+    }
   }
 
   const now = new Date();
@@ -197,6 +246,7 @@ export async function checkPropertyAvailability(input: {
 
 export async function getPropertyBlockedDateKeys(input: {
   propertyId: string;
+  doubleRoomCalendar?: boolean;
   from: Date;
   to: Date;
   excludeReservationId?: string;
@@ -245,6 +295,7 @@ export async function getPropertyBlockedDateKeys(input: {
       checkIn: true,
       checkOut: true,
       status: true,
+      ...(input.doubleRoomCalendar ? { _count: { select: { roomStays: true } } } : {}),
     },
     orderBy: {
       checkIn: "asc",
@@ -314,12 +365,17 @@ export async function getPropertyBlockedDateKeys(input: {
 
   const blockedDateKeys = new Set<string>();
 
-  for (const reservation of reservations) {
-    for (const dateKey of eachNightDateKeys(
-      reservation.checkIn,
-      reservation.checkOut
-    )) {
-      blockedDateKeys.add(dateKey);
+  if (input.doubleRoomCalendar) {
+    const counts = occupiedDoubleRooms(reservations);
+    await addCheckoutHolds(client, counts, propertyId, from, to);
+    for (const [key, occupied] of counts) {
+      if (occupied >= 2) blockedDateKeys.add(key);
+    }
+  } else {
+    for (const reservation of reservations) {
+      for (const dateKey of eachNightDateKeys(reservation.checkIn, reservation.checkOut)) {
+        blockedDateKeys.add(dateKey);
+      }
     }
   }
 

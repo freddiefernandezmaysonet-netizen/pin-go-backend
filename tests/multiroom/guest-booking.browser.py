@@ -1,0 +1,35 @@
+from playwright.sync_api import sync_playwright
+from urllib.parse import urlsplit
+import os
+with sync_playwright() as pw:
+ b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BINARY'),args=['--no-sandbox','--single-process','--disable-gpu'])
+ page=b.new_page()
+ page.set_default_timeout(8500)
+ def route(r):
+  u=urlsplit(r.request.url)
+  if 'brand' in u.path and '/api/' in u.path: return r.fulfill(json={'ok':True,'data':dict(kind='PIN_GO_STANDARD',displayName='Pin&Go',logoUrl=None,faviconUrl=None,primaryColor=None,onPrimaryColor=None,organizationSlug=None,version=None,poweredByPinGo=True)})
+  if '/api/public-booking' in u.path:
+   result=r.fetch(url='http://127.0.0.1:4317'+u.path[u.path.index('/api/public-booking'):]+('?' + u.query if u.query else ''))
+   if result.status>=400: print('API error',u.path,result.status,result.text()[:180],flush=True)
+   return r.fulfill(response=result,headers={**result.headers,'access-control-allow-origin':'*'})
+  if u.path.startswith('/api/'): return r.fulfill(json={'ok':False})
+  if u.hostname=='127.0.0.1': return r.continue_()
+  r.abort()
+ page.route('**/*',route)
+ page.on('pageerror',lambda e:print('PAGE ERROR',e,flush=True))
+ try:
+  page.goto('http://127.0.0.1:4188/book/lab/parador?checkIn=2030-06-01&checkOut=2030-06-03&guests=4')
+  page.locator('label').filter(has_text='Double rooms').locator('select').or_(page.locator('label').filter(has_text='Habitaciones dobles').locator('select')).select_option('2')
+  page.locator('#pbe-confirm-dates').click()
+  page.locator('input[name=name]').fill('Lab Guest')
+  page.locator('input[name=email]').fill('lab@example.invalid')
+  page.locator('.pbe-review-action').click()
+  for c in page.locator('input[type=checkbox]:visible').all(): c.check()
+  page.locator('button[type=submit]:visible').last.click()
+  page.get_by_text('Confirm simulated payment').click()
+  page.get_by_text('Your stay is confirmed.',exact=True).or_(page.get_by_text('Tu estadía está confirmada.',exact=True)).wait_for(timeout=20000)
+  assert '/booking/success?' in page.url
+  print('PASS browser booking through signed webhook')
+ except Exception:
+  print(page.url,page.locator('body').inner_text()[-2200:]);raise
+ finally:b.close()
