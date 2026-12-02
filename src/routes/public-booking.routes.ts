@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { submitHeldCheckout } from "../services/parador-checkout-recovery.js";
 import { holdParadorRooms } from "../services/parador-checkout-hold.service.js";
-import { isParadorLab, paradorSelection } from "../services/direct-booking-parador-lab.js";
+import { isParadorLab, doubleInventory, paradorSelection } from "../services/direct-booking-parador-lab.js";
 import { bookingCampaignMetadata } from "../services/direct-booking-attribution.js";
 import { calculateDiscountedDirectQuote } from "../services/direct-booking-discounted-quote.service";
 import { buildCheckoutStatusRouter } from "./public-booking.checkout-status.routes.js";
@@ -1108,7 +1108,7 @@ return res.json({
   publicBrand,
   property: {
     ...property,
-    ...(isParadorLab(property.id) ? { doubleRoomCapacity: 2 } : {}),
+    ...(isParadorLab(property.id) ? { doubleRoomCapacity: (await doubleInventory(prisma, property.id))!.capacity } : {}),
     pinAIEnabled: await guestPinAIInformationEnabled(prisma, process.env, {
       propertyId: property.id, organizationId: property.organizationId,
     }),
@@ -1299,8 +1299,9 @@ publicBookingRouter.post("/check-availability", async (req, res) => {
       });
     }
 
-    const requestedRooms = isParadorLab(property.id) ? req.body.roomCount ?? 1 : undefined;
-    if (requestedRooms !== undefined && requestedRooms !== 1 && requestedRooms !== 2) {
+    const inventory = await doubleInventory(prisma, property.id);
+    const requestedRooms = inventory ? req.body.roomCount ?? 1 : undefined;
+    if (requestedRooms !== undefined && (!Number.isSafeInteger(requestedRooms) || requestedRooms < 1 || requestedRooms > inventory!.capacity)) {
       return res.status(400).json({ ok: false, error: "INVALID_ROOM_COUNT" });
     }
     const availability = await checkPropertyAvailability({
@@ -1485,7 +1486,7 @@ publicBookingRouter.post("/quote", async (req, res) => {
       });
     }
 
-    const roomSelection = paradorSelection(property.id, req.body.roomCount, req.body.guestCount);
+    const roomSelection = paradorSelection(await doubleInventory(prisma, property.id), req.body.roomCount, req.body.guestCount);
     if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
     const pricing = await calculateDiscountedDirectQuote({
       roomCount: roomSelection.length || 1,
@@ -1721,8 +1722,9 @@ if (stayDates.checkIn >= stayDates.checkOut) {
   });
 }
 
-    const requestedRooms = isParadorLab(property.id) ? req.body.roomCount ?? 1 : undefined;
-    if (requestedRooms !== undefined && requestedRooms !== 1 && requestedRooms !== 2) {
+    const inventory = await doubleInventory(prisma, property.id);
+    const requestedRooms = inventory ? req.body.roomCount ?? 1 : undefined;
+    if (requestedRooms !== undefined && (!Number.isSafeInteger(requestedRooms) || requestedRooms < 1 || requestedRooms > inventory!.capacity)) {
       return res.status(400).json({ ok: false, error: "INVALID_ROOM_COUNT" });
     }
     const availability = await checkPropertyAvailability({
@@ -1772,7 +1774,7 @@ const cleanSelectedAmenityIds = Array.isArray(selectedAmenityIds)
   ? selectedAmenityIds.map((id) => String(id)).filter(Boolean)
   : [];
 
-const roomSelection = paradorSelection(property.id, req.body.roomCount, totalGuests);
+const roomSelection = paradorSelection(inventory, req.body.roomCount, totalGuests);
 if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
 const pricing = await calculateDiscountedDirectQuote({
   roomCount: roomSelection.length || 1,

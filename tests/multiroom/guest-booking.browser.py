@@ -18,18 +18,19 @@ with sync_playwright() as pw:
  page.route('**/*',route)
  page.on('pageerror',lambda e:print('PAGE ERROR',e,flush=True))
  try:
-  page.goto('http://127.0.0.1:4188/book/lab/parador?checkIn=2030-06-01&checkOut=2030-06-03&guests=4')
-  page.locator('label').filter(has_text='Double rooms').locator('select').or_(page.locator('label').filter(has_text='Habitaciones dobles').locator('select')).select_option('2')
-  page.locator('#pbe-confirm-dates').click()
-  page.locator('input[name=name]').fill('Lab Guest')
-  page.locator('input[name=email]').fill('lab@example.invalid')
-  page.locator('.pbe-review-action').click()
-  for c in page.locator('input[type=checkbox]:visible').all(): c.check()
-  page.locator('button[type=submit]:visible').last.click()
-  page.get_by_text('Confirm simulated payment').click()
-  page.get_by_text('Your stay is confirmed.',exact=True).or_(page.get_by_text('Tu estadía está confirmada.',exact=True)).wait_for(timeout=20000)
-  assert '/booking/success?' in page.url
-  print('PASS browser booking through signed webhook')
+  for rooms,start,end in [(2,'01','03'),(1,'08','10'),(1,'08','10')]:
+   page.goto(f'http://127.0.0.1:4188/book/lab/parador?checkIn=2030-06-{start}&checkOut=2030-06-{end}&guests={rooms*2}')
+   page.locator('label').filter(has_text='Double rooms').locator('select').or_(page.locator('label').filter(has_text='Habitaciones dobles').locator('select')).select_option(str(rooms))
+   page.locator('#pbe-confirm-dates').click()
+   page.locator('input[name=name]').fill('Lab Guest')
+   page.locator('input[name=email]').fill('lab@example.invalid')
+   page.locator('.pbe-review-action').click()
+   for c in page.locator('input[type=checkbox]:visible').all(): c.check()
+   page.locator('button[type=submit]:visible').last.click()
+   page.get_by_text('Confirm simulated payment').click()
+   page.get_by_text('Your stay is confirmed.',exact=True).or_(page.get_by_text('Tu estadía está confirmada.',exact=True)).wait_for(timeout=20000)
+   assert '/booking/success?' in page.url
+   print('PASS browser booking through signed webhook')
  except Exception:
   print(page.url,page.locator('body').inner_text()[-2200:]);raise
  finally:b.close()

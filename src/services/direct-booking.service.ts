@@ -1006,7 +1006,9 @@ const ingestResult = await ingestReservation({
  },
 
   status: "ACTIVE",
-});
+}, heldCheckout && pricingSnapshot?.holdAccountId ? {
+  snapshotId: pricingSnapshot.id, accountId: pricingSnapshot.holdAccountId, rooms: roomStays.length,
+} : undefined);
 
 const guestToken = await getOrCreateReservationGuestToken(
   ingestResult.reservationId

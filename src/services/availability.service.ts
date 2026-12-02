@@ -1,3 +1,4 @@
+import { doubleInventory } from "./direct-booking-parador-lab.js";
 import {
   PrismaClient,
   type Prisma,
@@ -6,7 +7,7 @@ import {
 } from "@prisma/client";
 
 const prisma = new PrismaClient();
-type AvailabilityClient = Pick<Prisma.TransactionClient, "reservation" | "reservationModification" | "propertyBlockedDate" | "directBookingPricingSnapshot">;
+type AvailabilityClient = Pick<Prisma.TransactionClient, "propertyRoomCategory" | "reservation" | "reservationModification" | "propertyBlockedDate" | "directBookingPricingSnapshot">;
 
 function toDateKey(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -54,11 +55,11 @@ function paradorNights(checkIn: Date, checkOut: Date) {
 // reservation without a room breakdown as exclusive use of the parador.
 function occupiedDoubleRooms(reservations: Array<{
   checkIn: Date; checkOut: Date; _count: { roomStays: number };
-}>) {
+}>, capacity: number) {
   const nights = new Map<string, number>();
   for (const reservation of reservations) {
     for (const key of paradorNights(reservation.checkIn, reservation.checkOut)) {
-      nights.set(key, (nights.get(key) ?? 0) + (reservation._count.roomStays || 2));
+      nights.set(key, (nights.get(key) ?? 0) + (reservation._count.roomStays || capacity));
     }
   }
   return nights;
@@ -124,15 +125,16 @@ export async function checkPropertyAvailability(input: {
     };
   if (input.requestedDoubleRooms !== undefined) {
     const count = input.requestedDoubleRooms;
-    if (count !== 1 && count !== 2) throw new Error("INVALID_ROOM_COUNT");
+    const inventory = await doubleInventory(client, propertyId);
+    if (!inventory || !Number.isSafeInteger(count) || count < 1 || count > inventory.capacity) throw new Error("INVALID_ROOM_COUNT");
     const rows = await client.reservation.findMany({ where: reservationWhere, select: {
       checkIn: true, checkOut: true, _count: { select: { roomStays: true } },
     } });
     // Overlap query may include a longer reservation. Count only requested nights.
     const requested = paradorNights(checkIn, checkOut);
-    const occupied = occupiedDoubleRooms(rows);
+    const occupied = occupiedDoubleRooms(rows, inventory.capacity);
     await addCheckoutHolds(client, occupied, propertyId, checkIn, checkOut);
-    if (requested.some(key => (occupied.get(key) ?? 0) + count > 2)) {
+    if (requested.some(key => (occupied.get(key) ?? 0) + count > inventory.capacity)) {
       return { available: false, conflict: { type: "ROOM_CAPACITY" } };
     }
   } else {
@@ -366,10 +368,12 @@ export async function getPropertyBlockedDateKeys(input: {
   const blockedDateKeys = new Set<string>();
 
   if (input.doubleRoomCalendar) {
-    const counts = occupiedDoubleRooms(reservations);
+    const inventory = await doubleInventory(client, propertyId);
+    if (!inventory) throw new Error("DOUBLE_ROOM_INVENTORY_UNAVAILABLE");
+    const counts = occupiedDoubleRooms(reservations, inventory.capacity);
     await addCheckoutHolds(client, counts, propertyId, from, to);
     for (const [key, occupied] of counts) {
-      if (occupied >= 2) blockedDateKeys.add(key);
+      if (occupied >= inventory.capacity) blockedDateKeys.add(key);
     }
   } else {
     for (const reservation of reservations) {

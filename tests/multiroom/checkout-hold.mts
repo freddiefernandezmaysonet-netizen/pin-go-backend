@@ -15,18 +15,19 @@ try{
 const org=await db.organization.create({data:{name:'lab'}});
 const prop=await db.property.create({data:{organizationId:org.id,name:'Parador',baseNightlyRate:100,cleaningFee:30,timezone:'America/Puerto_Rico'}});
 const dates={checkIn:new Date('2030-06-01T20:00Z'),checkOut:new Date('2030-06-03T16:00Z')};
+const category = await db.propertyRoomCategory.create({data:{propertyId:prop.id,name:'Double',maxOccupants:2,rooms:{create:[{label:'101'},{label:'102'}]}}});
 process.env.MULTIROOM_LAB_PROPERTY_ID=prop.id;
 process.env.STRIPE_SECRET_KEY='sk_test_synthetic';
 const check = (count=1, range=dates) => checkPropertyAvailability({propertyId:prop.id,...range,requestedDoubleRooms:count});
 const calendar=async()=> (await getPropertyBlockedDateKeys({propertyId:prop.id,from:dates.checkIn,to:dates.checkOut,doubleRoomCalendar:true})).blockedDates;
 async function book(name){
- const lines=paradorSelection(prop.id,1,2);
+ const lines=paradorSelection({categoryId:category.id,capacity:2},1,2);
  const snap=await db.directBookingPricingSnapshot.create({data:{propertyId:prop.id,...dates,pricing:{},roomSelection:lines}});
  return db.reservation.create({data:{propertyId:prop.id,...dates,guestName:name,source:'DIRECT_BOOKING',paymentState:'PAID',roomStays:{createMany:{data:confirmedRoomStays(snap,'paid',2)}}}});
 }
 assert.ok((await check(2)).available);
 await book('A'); assert.ok((await check()).available);assert.equal((await check(2)).available,false);assert.deepEqual(await calendar(),[]);
-const payload={propertyId:prop.id,...dates,pricing:{},roomSelection:paradorSelection(prop.id,1,2)};
+const payload={propertyId:prop.id,...dates,pricing:{},roomSelection:paradorSelection({categoryId:category.id,capacity:2},1,2)};
 const compete=()=>holdParadorRooms(db,payload,1,'acct_parador');
 for(let round=0;round<5;round++){
  const results=await Promise.all([compete(),compete()]);
@@ -87,4 +88,12 @@ assert.equal((await check()).available,false);
 assert.equal((await db.directBookingPricingSnapshot.findUnique({where:{id:paid.id}})).heldRooms,0);
 console.log('PASS failed write preserves hold; payment consumes hold atomically; late expiry preserves sold capacity');
 console.log('PASS five simultaneous checkout pairs; one winner each; held dates; scope; idempotent release');
+await db.propertyRoom.createMany({data:Array.from({length:38},(_,i)=>({categoryId:category.id,label:String(103+i)}))});
+assert.equal((await check(38)).available,true);
+assert.equal((await check(39)).available,false);
+const held = await holdParadorRooms(db,{...payload,roomSelection:paradorSelection({categoryId:category.id,capacity:40},38,38)},38,'acct_parador');
+assert.ok(held);
+assert.equal((await check()).available,false);
+assert.deepEqual(await calendar(),['2030-06-01','2030-06-02']);
+console.log('PASS persisted 40 rooms: two sold, 38 held, additional sale blocked');
 }finally{await db.$disconnect()}

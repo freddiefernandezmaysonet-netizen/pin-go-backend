@@ -147,7 +147,7 @@ function buildLocalDateFromDateOnly(
   return fromZonedTime(localDateTime, timezone);
 }
 
-export async function ingestReservation(p: IngestPayload) {
+export async function ingestReservation(p: IngestPayload, paidRoomHold?: { snapshotId: string; accountId: string; rooms: number }) {
   const property = await prisma.property.findUnique({
   where: { id: p.propertyId },
   select: {
@@ -260,7 +260,17 @@ export async function ingestReservation(p: IngestPayload) {
       });
     }
 
-    if (externalProvider !== "CHANNEX") {
+    if (paidRoomHold) {
+      // The checkout already reserved its category capacity under the property lock.
+      // Bind that decision to this signed payment, property and stay on every retry.
+      if (p.source !== "DIRECT_BOOKING" || externalProvider !== "PIN_GO_DIRECT" || !externalId || paidRoomHold.rooms < 1) {
+        throw new Error("PARADOR_CHECKOUT_HOLD_MISMATCH");
+      }
+      await tx.directBookingPricingSnapshot.findFirstOrThrow({ where: {
+        id: paidRoomHold.snapshotId, propertyId: p.propertyId, checkIn, checkOut,
+        holdSessionId: externalId, holdAccountId: paidRoomHold.accountId, heldRooms: paidRoomHold.rooms,
+      }, select: { id: true } });
+    } else if (externalProvider !== "CHANNEX") {
       await assertDirectBookingIngestAvailability(tx, { source: p.source, status: p.status,
         propertyId: p.propertyId, checkIn, checkOut }, previousReservation);
     }
