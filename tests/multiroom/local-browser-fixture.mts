@@ -15,6 +15,7 @@ const org=await db.organization.create({data:{name:'Lab',slug:'lab',publicBookin
 const prop=await db.property.create({data:{name:'Parador',slug:'parador',organizationId:org.id,isPublicBookable:true,baseNightlyRate:100,cleaningFee:30,maxGuests:4,timezone:'America/Puerto_Rico',checkInTime:'16:00',checkOutTime:'12:00'}});
 await db.propertyGuestAgreement.create({data:{propertyId:prop.id,version:'lab-v1',title:'Guest agreement',agreementText:'Synthetic parador terms.',requiresIdentityVerification:false}});
 const category = await db.propertyRoomCategory.create({data:{propertyId:prop.id,name:'Double',maxOccupants:2,rooms:{create:[{label:'101'},{label:'102'}]}}});
+const suite = await db.propertyRoomCategory.create({data:{propertyId:prop.id,name:'Suite',maxOccupants:4,rooms:{create:[{label:'201'}]}}});
 process.env.MULTIROOM_LAB_PROPERTY_ID=prop.id;
 const nock=createRequire(join(process.env.PARADOR_TEST_RUNTIME!, 'package.json'))('nock');
 nock.disableNetConnect();
@@ -59,11 +60,11 @@ app.post('/simulate-payment',async (_req,res)=>{
  const booking=reservations.find(row=>row.stripeCheckoutSessionId===session.id);
  assert.ok(booking);
  assert.equal(booking.roomStays.length,sequence===1?2:1);
- assert.ok(booking.roomStays.every(stay=>stay.categoryId===category.id));
+ assert.deepEqual(booking.roomStays.map(stay=>stay.categoryId).sort(),(sequence===1?[category.id,suite.id]:[category.id]).sort());
  assert.equal(booking.paymentState,'PAID');
  const snapshot=await db.directBookingPricingSnapshot.findUniqueOrThrow({where:{id:session.metadata.pricingSnapshotId}});
  assert.equal(snapshot.heldRooms,0);
- if(sequence===1) assert.deepEqual(snapshot.roomSelection.map(r=>[r.adults,r.children,r.occupants]),[[1,0,1],[1,1,2]]);
+ if(sequence===1) assert.deepEqual(snapshot.roomSelection.map(r=>[r.adults,r.children,r.occupants]),[[1,0,1],[1,2,3]]);
  assert.equal(Number(booking.amountCollected),session.amount_total/100);
  console.log('PASS signed webhook, replay, persisted room category, booking',sequence);
  res.redirect(303,successUrl);

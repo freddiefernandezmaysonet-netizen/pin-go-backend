@@ -96,4 +96,14 @@ assert.ok(held);
 assert.equal((await check()).available,false);
 assert.deepEqual(await calendar(),['2030-06-01','2030-06-02']);
 console.log('PASS persisted 40 rooms: two sold, 38 held, additional sale blocked');
+const suite=await db.propertyRoomCategory.create({data:{propertyId:prop.id,name:"Suite",maxOccupants:4,rooms:{create:{label:"201"}}}});
+const suiteRequest={propertyId:prop.id,...dates,requestedDoubleRooms:1,categoryIds:[suite.id]};
+assert.ok((await checkPropertyAvailability(suiteRequest)).available);
+assert.deepEqual(await calendar(),[]);
+const suitePayload={...payload,roomSelection:[{categoryId:suite.id,lineId:"suite-1",occupants:3}]};
+const attemptsForSuite=await Promise.all([1,2].map(()=>holdParadorRooms(db,suitePayload,1,"acct_parador")));
+assert.equal(attemptsForSuite.filter(Boolean).length,1);
+assert.equal((await checkPropertyAvailability(suiteRequest)).available,false);
+assert.deepEqual(await calendar(),["2030-06-01","2030-06-02"]);
+console.log("PASS category isolation and simultaneous checkout for the last suite");
 }finally{await db.$disconnect()}

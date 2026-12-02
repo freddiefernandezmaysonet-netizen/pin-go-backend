@@ -1109,7 +1109,7 @@ return res.json({
   publicBrand,
   property: {
     ...property,
-    ...(inventory ? { doubleRoomCapacity: inventory.capacity, roomCategoryName: inventory.name } : {}),
+    ...(inventory ? { doubleRoomCapacity: inventory.capacity, roomCategoryName: inventory.name, roomCategories: inventory.categories, defaultRoomCategoryId: inventory.categoryId } : {}),
     pinAIEnabled: await guestPinAIInformationEnabled(prisma, process.env, {
       propertyId: property.id, organizationId: property.organizationId,
     }),
@@ -1306,7 +1306,7 @@ publicBookingRouter.post("/check-availability", async (req, res) => {
       return res.status(400).json({ ok: false, error: "INVALID_ROOM_COUNT" });
     }
     const availability = await checkPropertyAvailability({
-      requestedDoubleRooms: requestedRooms,
+      requestedDoubleRooms: requestedRooms, categoryIds: req.body.categoryIds,
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
@@ -1730,6 +1730,7 @@ if (stayDates.checkIn >= stayDates.checkOut) {
     }
     const availability = await checkPropertyAvailability({
       requestedDoubleRooms: requestedRooms,
+      categoryIds: Array.isArray(req.body.roomGuests) ? req.body.roomGuests.map((r: any) => r?.categoryId ?? inventory?.categoryId) : undefined,
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,

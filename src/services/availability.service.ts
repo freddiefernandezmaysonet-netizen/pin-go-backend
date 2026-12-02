@@ -51,31 +51,40 @@ function paradorNights(checkIn: Date, checkOut: Date) {
   return eachNightDateKeys(new Date(paradorLocalDate.format(checkIn)), new Date(paradorLocalDate.format(checkOut)));
 }
 
-// Each active booking consumes capacity on occupied nights only. Treat a
-// reservation without a room breakdown as exclusive use of the parador.
-function occupiedDoubleRooms(reservations: Array<{
-  checkIn: Date; checkOut: Date; _count: { roomStays: number };
-}>, capacity: number) {
-  const nights = new Map<string, number>();
-  for (const reservation of reservations) {
-    for (const key of paradorNights(reservation.checkIn, reservation.checkOut)) {
-      nights.set(key, (nights.get(key) ?? 0) + (reservation._count.roomStays || capacity));
+type Inventory = NonNullable<Awaited<ReturnType<typeof doubleInventory>>>;
+type BookedPeriod = { checkIn: Date; checkOut: Date; roomStays?: Array<{categoryId: string}> };
+
+async function occupiedRoomNights(client: AvailabilityClient, inventory: Inventory, propertyId: string,
+  from: Date, to: Date, reservations: BookedPeriod[]) {
+  const nights = new Map<string, Map<string, number>>();
+  const holds = await client.directBookingPricingSnapshot.findMany({
+    where: {propertyId, heldRooms: {gt: 0}, checkIn: {lt: to}, checkOut: {gt: from}},
+    select: {checkIn: true, checkOut: true, roomSelection: true, heldRooms: true},
+  });
+  function occupy(start: Date, end: Date, ids: unknown[]) {
+    const demand = new Map<string, number>();
+    for (const raw of ids) {
+      const id = raw === "double" ? inventory.categoryId : raw;
+      if (typeof id !== "string" || !inventory.categories.some(c => c.categoryId === id)) {
+        demand.clear();
+        break;
+      }
+      demand.set(id, (demand.get(id) ?? 0) + 1);
     }
+    // Whole-property and unrecognizable legacy bookings block every category.
+    if (!demand.size) for (const c of inventory.categories) demand.set(c.categoryId, c.capacity);
+    for (const night of paradorNights(start, end)) {
+      const used = nights.get(night) ?? new Map<string, number>();
+      for (const [id, count] of demand) used.set(id, (used.get(id) ?? 0) + count);
+      nights.set(night, used);
+    }
+  }
+  for (const r of reservations) occupy(r.checkIn, r.checkOut, (r.roomStays ?? []).map(l => l.categoryId));
+  for (const h of holds) {
+    const lines = Array.isArray(h.roomSelection) && h.roomSelection.length === h.heldRooms ? h.roomSelection : [];
+    occupy(h.checkIn, h.checkOut, lines.map(l => l && typeof l === "object" && "categoryId" in l ? l.categoryId : null));
   }
   return nights;
-}
-
-async function addCheckoutHolds(client: AvailabilityClient, occupied: Map<string, number>,
-  propertyId: string, from: Date, to: Date) {
-  const holds = await client.directBookingPricingSnapshot.findMany({
-    where: { propertyId, heldRooms: { gt: 0 }, checkIn: { lt: to }, checkOut: { gt: from } },
-    select: { heldRooms: true, checkIn: true, checkOut: true },
-  });
-  for (const hold of holds) {
-    for (const night of paradorNights(hold.checkIn, hold.checkOut)) {
-      occupied.set(night, (occupied.get(night) ?? 0) + hold.heldRooms);
-    }
-  }
 }
 
 export async function checkPropertyAvailability(input: {
@@ -83,6 +92,7 @@ export async function checkPropertyAvailability(input: {
   checkIn: Date;
   checkOut: Date;
   requestedDoubleRooms?: number;
+  categoryIds?: unknown;
   excludeReservationId?: string;
   excludeReservationModificationId?: string;
 }, client: AvailabilityClient = prisma) {
@@ -127,14 +137,18 @@ export async function checkPropertyAvailability(input: {
     const count = input.requestedDoubleRooms;
     const inventory = await doubleInventory(client, propertyId);
     if (!inventory || !Number.isSafeInteger(count) || count < 1 || count > inventory.capacity) throw new Error("INVALID_ROOM_COUNT");
+    const ids = input.categoryIds === undefined ? Array(count).fill(inventory.categoryId) : input.categoryIds;
+    if (!Array.isArray(ids) || ids.length !== count || ids.some(id => !inventory.categories.some(c => c.categoryId === id))) {
+      return { available: false, conflict: { type: "INVALID_ROOM_CATEGORY" } };
+    }
     const rows = await client.reservation.findMany({ where: reservationWhere, select: {
-      checkIn: true, checkOut: true, _count: { select: { roomStays: true } },
+      checkIn: true, checkOut: true, roomStays: {select:{categoryId:true}},
     } });
-    // Overlap query may include a longer reservation. Count only requested nights.
-    const requested = paradorNights(checkIn, checkOut);
-    const occupied = occupiedDoubleRooms(rows, inventory.capacity);
-    await addCheckoutHolds(client, occupied, propertyId, checkIn, checkOut);
-    if (requested.some(key => (occupied.get(key) ?? 0) + count > inventory.capacity)) {
+    const nights = await occupiedRoomNights(client, inventory, propertyId, checkIn, checkOut, rows);
+    const demand = new Map<string, number>();
+    for (const id of ids) demand.set(id, (demand.get(id) ?? 0) + 1);
+    if (paradorNights(checkIn, checkOut).some(night => inventory.categories.some(c =>
+      (demand.get(c.categoryId) ?? 0) > Math.max(0, c.capacity - (nights.get(night)?.get(c.categoryId) ?? 0))))) {
       return { available: false, conflict: { type: "ROOM_CAPACITY" } };
     }
   } else {
@@ -297,7 +311,7 @@ export async function getPropertyBlockedDateKeys(input: {
       checkIn: true,
       checkOut: true,
       status: true,
-      ...(input.doubleRoomCalendar ? { _count: { select: { roomStays: true } } } : {}),
+      ...(input.doubleRoomCalendar ? { roomStays: { select: { categoryId: true } } } : {}),
     },
     orderBy: {
       checkIn: "asc",
@@ -370,10 +384,9 @@ export async function getPropertyBlockedDateKeys(input: {
   if (input.doubleRoomCalendar) {
     const inventory = await doubleInventory(client, propertyId);
     if (!inventory) throw new Error("DOUBLE_ROOM_INVENTORY_UNAVAILABLE");
-    const counts = occupiedDoubleRooms(reservations, inventory.capacity);
-    await addCheckoutHolds(client, counts, propertyId, from, to);
-    for (const [key, occupied] of counts) {
-      if (occupied >= inventory.capacity) blockedDateKeys.add(key);
+    const nights = await occupiedRoomNights(client, inventory, propertyId, from, to, reservations);
+    for (const [night, used] of nights) {
+      if (inventory.categories.every(c => (used.get(c.categoryId) ?? 0) >= c.capacity)) blockedDateKeys.add(night);
     }
   } else {
     for (const reservation of reservations) {

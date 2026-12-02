@@ -31,5 +31,10 @@ try {
       update: {}, create: { propertyId: "multiroom-lab-parador", name: "Doble", maxOccupants: 2,
         rooms: { create: [{ label: "101" }, { label: "102" }] } },
     });
+    await tx.propertyRoomCategory.upsert({
+      where: { propertyId_name: { propertyId: "multiroom-lab-parador", name: "Suite" } },
+      update: {}, create: { propertyId: "multiroom-lab-parador", name: "Suite", baseType: "SUITE", maxOccupants: 4,
+        rooms: { create: [{ label: "201" }] } },
+    });
   });
 } finally { await db.$disconnect(); }

@@ -7,7 +7,9 @@ export async function holdParadorRooms(db: PrismaClient,
     // Every checkout competes for the same physical category at this property.
     await tx.$queryRaw`SELECT id FROM "Property" WHERE id = ${data.propertyId} FOR UPDATE`;
     const result = await checkPropertyAvailability({ propertyId: data.propertyId,
-      checkIn: new Date(data.checkIn), checkOut: new Date(data.checkOut), requestedDoubleRooms: count }, tx);
+      checkIn: new Date(data.checkIn), checkOut: new Date(data.checkOut), requestedDoubleRooms: count,
+      categoryIds: Array.isArray(data.roomSelection) ? data.roomSelection.map(line =>
+        line && typeof line === "object" && "categoryId" in line ? line.categoryId : null) : undefined }, tx);
     if (!result.available) return null;
     return tx.directBookingPricingSnapshot.create({ data: { ...data, heldRooms: count, holdAccountId: account } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
