@@ -260,7 +260,7 @@ dashboardPropertiesRouter.get(
           id: true,
           name: true,
           status: true,
-          roomCategories: { orderBy: { name: "asc" }, select: { id: true, name: true, maxOccupants: true,
+          roomCategories: { orderBy: { name: "asc" }, select: { baseType: true, id: true, name: true, maxOccupants: true,
             rooms: { orderBy: { label: "asc" }, select: { id: true, label: true } } } },
           locks: {
             where: { isActive: true },

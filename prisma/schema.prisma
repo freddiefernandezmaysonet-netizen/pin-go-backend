@@ -3898,6 +3898,7 @@ model ReservationRoomStay {
 }
 
 model PropertyRoomCategory {
+  baseType String?
   id String @id @default(cuid())
   propertyId String
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)

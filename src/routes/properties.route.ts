@@ -15,6 +15,7 @@ function parseOptionalCoordinate(value: unknown): number | null {
 }
 
 const category = z.object({
+  baseType: z.enum(["SINGLE", "DOUBLE", "TWIN", "TWIN_DOUBLE", "TRIPLE", "QUADRUPLE", "FAMILY", "SUITE", "STUDIO", "CUSTOM"]).optional(),
   name: z.string().trim().min(1).max(100),
   maxOccupants: z.number().int().positive(),
   rooms: z.array(z.string().trim().min(1).max(80)).min(1),
@@ -185,6 +186,7 @@ const {
           ...(configured.length ? {
             roomCategories: {
               create: configured.map(category => ({
+                baseType: category.baseType,
                 name: category.name,
                 maxOccupants: category.maxOccupants,
                 rooms: { create: category.rooms.map(label => ({ label })) },
