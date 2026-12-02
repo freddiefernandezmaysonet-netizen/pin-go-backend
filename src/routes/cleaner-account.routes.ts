@@ -1,3 +1,4 @@
+import { listRoomCleanings, completeRoomCleaning } from "../services/room-cleaning.service.js";
 import { withdrawCleaning, CleaningReassignmentError } from "../services/cleaning-reassignment.service.js";
 import { reportCleaningIssue, readCleaningIssues, CleaningWorkIssueError } from "../services/cleaning-work-issue.service.js";
 import { Router, type RequestHandler } from "express";
@@ -49,6 +50,22 @@ export function buildCleanerAccountRouter(prisma: PrismaClient, authenticate: Re
       res.locals.cleaner = staff;
       return next();
     } catch { return res.status(403).json({ error: "CLEANER_IDENTITY_REQUIRED" }); }
+  });
+  router.get("/api/cleaner/room-cleanings", async (_req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({ items: await listRoomCleanings(prisma, res.locals.cleaner) });
+    } catch (error) { return fail(res, error); }
+  });
+  router.post("/api/cleaner/room-cleanings/:id/complete", async (req, res) => {
+    if (typeof req.body?.roomId !== "string" || typeof req.body?.departure !== "string") return res.sendStatus(400);
+    try {
+      const cleanedAt = await completeRoomCleaning(prisma, res.locals.cleaner, req.params.id, req.body);
+      return cleanedAt ? res.json({ cleanedAt }) : res.status(409).json({ error: "ROOM_CLEANING_UNAVAILABLE" });
+    } catch (error: any) {
+      if (error?.code === "P2034") return res.status(409).json({ error: "ROOM_CLEANING_CHANGED" });
+      return fail(res, error);
+    }
   });
   router.post("/api/cleaner/cleanings/:id/cancel", async (req, res) => {
     try {

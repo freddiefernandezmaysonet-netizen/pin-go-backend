@@ -3886,6 +3886,10 @@ model MessageDeliveryReceipt {
 }
 
 model ReservationRoomStay {
+  cleanedAt DateTime?
+  cleanedByStaffId String?
+  cleanedRoomId String?
+  cleanedDeparture DateTime?
   roomId String?
   room PropertyRoom? @relation(fields: [roomId], references: [id], onDelete: Restrict)
   @@index([roomId])
