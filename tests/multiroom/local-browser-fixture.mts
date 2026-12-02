@@ -63,6 +63,7 @@ app.post('/simulate-payment',async (_req,res)=>{
  assert.equal(booking.paymentState,'PAID');
  const snapshot=await db.directBookingPricingSnapshot.findUniqueOrThrow({where:{id:session.metadata.pricingSnapshotId}});
  assert.equal(snapshot.heldRooms,0);
+ if(sequence===1) assert.deepEqual(snapshot.roomSelection.map(r=>[r.adults,r.children,r.occupants]),[[1,0,1],[1,1,2]]);
  assert.equal(Number(booking.amountCollected),session.amount_total/100);
  console.log('PASS signed webhook, replay, persisted room category, booking',sequence);
  res.redirect(303,successUrl);

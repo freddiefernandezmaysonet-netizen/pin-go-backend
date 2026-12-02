@@ -18,9 +18,19 @@ with sync_playwright() as pw:
  page.route('**/*',route)
  page.on('pageerror',lambda e:print('PAGE ERROR',e,flush=True))
  try:
-  for rooms,start,end in [(2,'01','03'),(1,'08','10'),(1,'08','10')]:
-   page.goto(f'http://127.0.0.1:4188/book/lab/parador?checkIn=2030-06-{start}&checkOut=2030-06-{end}&guests={rooms*2}')
-   page.locator('label').filter(has_text='Double rooms').locator('select').or_(page.locator('label').filter(has_text='Habitaciones dobles').locator('select')).select_option(str(rooms))
+  for rooms,start,end in [(2,'01','03'),(1,'08','10'),(2,'08','10'),(1,'08','10')]:
+   page.goto(f'http://127.0.0.1:4188/book/lab/parador?checkIn=2030-06-{start}&checkOut=2030-06-{end}&guests=2')
+   if rooms == 2:
+    page.get_by_role('button',name='+ Add room').click()
+    page.get_by_role('button',name='Remove room').last.click()
+    page.get_by_role('button',name='+ Add room').click()
+    page.locator('.pbe-room-list fieldset').first.get_by_label('Adults').select_option('1')
+    page.locator('.pbe-room-list fieldset').last.get_by_label('Children').select_option('1')
+   if rooms == 2 and start == '08':
+    page.get_by_text('These dates are not available. Choose different dates to continue.',exact=True).first.wait_for()
+    assert page.locator('#pbe-confirm-dates').is_disabled()
+    print('PASS two rooms blocked with only one remaining, before guest information')
+    continue
    page.locator('#pbe-confirm-dates').click()
    page.locator('input[name=name]').fill('Lab Guest')
    page.locator('input[name=email]').fill('lab@example.invalid')

@@ -21,19 +21,35 @@ type DoubleInventory = { categoryId: string; capacity: number };
 export async function doubleInventory(db: Pick<Prisma.TransactionClient, "propertyRoomCategory">, propertyId: string) {
   if (!isParadorLab(propertyId)) return null;
   const categories = await db.propertyRoomCategory.findMany({
-    where: { propertyId }, select: { id: true, maxOccupants: true, _count: { select: { rooms: true } } },
+    where: { propertyId }, select: { id: true, name: true, maxOccupants: true, _count: { select: { rooms: true } } },
   });
   const [category] = categories;
   if (categories.length !== 1 || category.maxOccupants !== 2 || !category._count.rooms) {
     throw new Error("DOUBLE_ROOM_INVENTORY_UNAVAILABLE");
   }
-  return { categoryId: category.id, capacity: category._count.rooms };
+  return { categoryId: category.id, name: category.name, capacity: category._count.rooms };
 }
 
-export function paradorSelection(inventory: DoubleInventory | null, count: unknown, guests: unknown) {
-  if (!inventory) return count === undefined ? [] : null;
+export function paradorSelection(inventory: DoubleInventory | null, count: unknown, guests: unknown, distribution?: unknown, expectedAdults?: number) {
+  if (!inventory) return count === undefined && distribution === undefined ? [] : null;
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > inventory.capacity ||
       typeof guests !== "number" || !Number.isSafeInteger(guests) || guests < count || guests > count * 2) return null;
+  if (distribution !== undefined) {
+    if (!Array.isArray(distribution) || distribution.length !== count) return null;
+    let adults = 0, total = 0;
+    const lines = [];
+    for (const room of distribution) {
+      if (!room || !Number.isSafeInteger(room.adults) || !Number.isSafeInteger(room.children) ||
+          room.adults < 0 || room.children < 0) return null;
+      const occupants = room.adults + room.children;
+      if (occupants < 1 || occupants > 2) return null;
+      adults += room.adults;
+      total += occupants;
+      lines.push({ categoryId: inventory.categoryId, lineId: `double-${lines.length + 1}`, occupants,
+        adults: Number(room.adults), children: Number(room.children) });
+    }
+    return adults >= 1 && total === guests && (expectedAdults === undefined || expectedAdults === adults) ? lines : null;
+  }
   return Array.from({ length: count }, (_, index) => ({
     categoryId: inventory.categoryId, lineId: `double-${index + 1}`, occupants: index < guests - count ? 2 : 1,
   }));

@@ -1102,13 +1102,14 @@ const cancellationPolicyPresentation =
 const publicBrand = await resolvePublicBookingBrandContext(
   property.organizationId
 );
+const inventory = await doubleInventory(prisma, property.id);
 
 return res.json({
   ok: true,
   publicBrand,
   property: {
     ...property,
-    ...(isParadorLab(property.id) ? { doubleRoomCapacity: (await doubleInventory(prisma, property.id))!.capacity } : {}),
+    ...(inventory ? { doubleRoomCapacity: inventory.capacity, roomCategoryName: inventory.name } : {}),
     pinAIEnabled: await guestPinAIInformationEnabled(prisma, process.env, {
       propertyId: property.id, organizationId: property.organizationId,
     }),
@@ -1486,7 +1487,7 @@ publicBookingRouter.post("/quote", async (req, res) => {
       });
     }
 
-    const roomSelection = paradorSelection(await doubleInventory(prisma, property.id), req.body.roomCount, req.body.guestCount);
+    const roomSelection = paradorSelection(await doubleInventory(prisma, property.id), req.body.roomCount, req.body.guestCount, req.body.roomGuests);
     if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
     const pricing = await calculateDiscountedDirectQuote({
       roomCount: roomSelection.length || 1,
@@ -1774,7 +1775,7 @@ const cleanSelectedAmenityIds = Array.isArray(selectedAmenityIds)
   ? selectedAmenityIds.map((id) => String(id)).filter(Boolean)
   : [];
 
-const roomSelection = paradorSelection(inventory, req.body.roomCount, totalGuests);
+const roomSelection = paradorSelection(inventory, req.body.roomCount, totalGuests, req.body.roomGuests, adultsCount);
 if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
 const pricing = await calculateDiscountedDirectQuote({
   roomCount: roomSelection.length || 1,
