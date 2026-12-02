@@ -33,6 +33,29 @@ export function buildPropertiesRouter(prisma: PrismaClient) {
 
   router.use(requireAuth);
 
+  router.put("/api/properties/:propertyId/rooms/:roomId/lock", async (req, res) => {
+    const user = (req as any).user;
+    if (!user.orgId || !["ADMIN", "ORG_ADMIN", "PLATFORM_ADMIN"].includes(user.role)) return res.sendStatus(403);
+    const body = z.object({ lockId: z.string().min(1).nullable(), previousLockId: z.string().min(1).nullable() }).safeParse(req.body);
+    if (!body.success) return res.sendStatus(400);
+    const { propertyId, roomId } = req.params;
+    const { lockId, previousLockId } = body.data;
+    try {
+      const status = await prisma.$transaction(async tx => {
+        const scope = { id: roomId, category: { propertyId, property: { organizationId: user.orgId, status: "ACTIVE" as const } } };
+        const room = await tx.propertyRoom.findFirst({ where: scope });
+        if (!room) return 404;
+        if (lockId && !await tx.lock.findFirst({ where: { id: lockId, propertyId, isActive: true } })) return 422;
+        if (room.lockId === lockId) return 204;
+        const changed = await tx.propertyRoom.updateMany({ where: { ...scope, lockId: previousLockId }, data: { lockId } });
+        return changed.count === 1 ? 204 : 409;
+      }, { isolationLevel: "Serializable" });
+      return res.sendStatus(status);
+    } catch (error: any) {
+      return res.sendStatus(["P2002", "P2034"].includes(error?.code) ? 409 : 500);
+    }
+  });
+
   // GET /api/properties
   router.get("/api/properties", async (req, res) => {
     try {

@@ -867,6 +867,7 @@ model PropertyHolidayPricing {
 }
 
 model Lock {
+  physicalRoom PropertyRoom?
   id             String          @id @default(cuid())
   ttlockLockId   Int             @unique
   createdAt      DateTime        @default(now())
@@ -3913,6 +3914,8 @@ model PropertyRoomCategory {
 }
 
 model PropertyRoom {
+  lockId String? @unique
+  lock Lock? @relation(fields: [lockId], references: [id], onDelete: SetNull)
   stays ReservationRoomStay[]
   id String @id @default(cuid())
   categoryId String

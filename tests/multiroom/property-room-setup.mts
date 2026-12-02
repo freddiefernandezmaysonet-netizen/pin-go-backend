@@ -37,5 +37,24 @@ try {
       orderBy: { name: "asc" }, include: { rooms: { orderBy: { label: "asc" } } } });
     assert.deepEqual(categories.map(c => ({...c.baseType && {baseType:c.baseType}, name:c.name, maxOccupants:c.maxOccupants, rooms:c.rooms.map(r=>r.label)})), selection ?? []);
   }
+  const rooms = await db.propertyRoom.findMany({include:{category:true},orderBy:{label:"asc"}});
+  const first = rooms[0];
+  const second = rooms.find(r => r.categoryId === first.categoryId && r.id !== first.id);
+  const foreign = rooms.find(r => r.category.propertyId !== first.category.propertyId);
+  const lock = await db.lock.create({data:{propertyId:first.category.propertyId,ttlockLockId:101}});
+  const assign = (room, lockId, previousLockId = null) => fetch(
+    endpoint + "/" + room.category.propertyId + "/rooms/" + room.id + "/lock", {
+      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({lockId, previousLockId})
+    }).then(r => r.status);
+  assert.equal(await assign(first, lock.id), 204);
+  assert.equal(await assign(first, lock.id), 204);
+  assert.equal(await assign(second, lock.id), 409);
+  assert.equal(await assign(foreign, lock.id), 422);
+  assert.equal(await assign(first, null, "stale"), 409);
+  assert.equal(await assign(first, null, lock.id), 204);
+  assert.equal(await assign(second, lock.id), 204);
+  await db.lock.update({where:{id:lock.id},data:{isActive:false}});
+  assert.equal(await assign(first, lock.id), 422);
+  console.log("PASS per-room lock assignment, retries, exclusivity, property isolation, stale edit and inactive lock");
   console.log("PASS whole property, multiple categories, distinct physical rooms, atomic invalid input");
 } finally { server.close(); await db.$disconnect(); }

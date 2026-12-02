@@ -261,10 +261,10 @@ dashboardPropertiesRouter.get(
           name: true,
           status: true,
           roomCategories: { orderBy: { name: "asc" }, select: { baseType: true, id: true, name: true, maxOccupants: true,
-            rooms: { orderBy: { label: "asc" }, select: { id: true, label: true } } } },
+            rooms: { orderBy: { label: "asc" }, select: { id: true, label: true, lockId: true } } } },
           locks: {
             where: { isActive: true },
-            select: { id: true },
+            select: { id: true, displayName: true, ttlockLockName: true, ttlockLockId: true },
           },
           reservations: {
             where: { status: ReservationStatus.ACTIVE },
@@ -295,6 +295,7 @@ dashboardPropertiesRouter.get(
           id: p.id,
           name: p.name,
           roomCategories: p.roomCategories,
+          roomLockOptions: p.roomCategories.length ? p.locks.map(l => ({ id: l.id, name: l.displayName || l.ttlockLockName || String(l.ttlockLockId) })) : [],
           locks: p.locks.length,
           activeReservations: operationalReservations.length,
           pms: firstRes?.externalProvider ?? firstRes?.source ?? "manual",
