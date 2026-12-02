@@ -1,3 +1,4 @@
+import { confirmedRoomStays } from "./direct-booking-room-stays.js";
 import { paidBookingAttribution } from "./direct-booking-attribution.js";
 import { validatePaidPricingSnapshot } from "./direct-booking-pricing-snapshot.policy";
 import { captureDirectPinAIFee } from "../pin-ai/hybrid-fee-evidence.service.js";
@@ -951,6 +952,8 @@ const pricingBreakdown = pricingSnapshotId
       amountTotal: session.amount_total, currency: session.currency })
   : await calculateDirectBookingPricing({ propertyId: property.id, checkIn, checkOut, selectedAmenityIds });
 
+const roomStays = confirmedRoomStays(pricingSnapshot, session.payment_status, guestCounts.adults + guestCounts.children);
+
 const ingestResult = await ingestReservation({
   source: "DIRECT_BOOKING",
 
@@ -1007,6 +1010,7 @@ const updatedReservation = await prisma.reservation.update({
     id: ingestResult.reservationId,
   },
  data: {
+  ...(roomStays.length ? { roomStays: { createMany: { data: roomStays } } } : {}),
   totalAmount: pricingBreakdown.totalAmount,
   amountCollected,
   amountRefunded: 0,

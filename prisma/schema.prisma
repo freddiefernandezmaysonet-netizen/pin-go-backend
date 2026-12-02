@@ -956,6 +956,7 @@ model Subscription {
 }
 
 model Reservation {
+  roomStays ReservationRoomStay[]
   cleaningTaskChecklist CleaningTaskChecklist?
   pinAIServiceEnrollment PinAIServiceEnrollment?
   pinAIReservationFee PinAIReservationFee?
@@ -3838,6 +3839,8 @@ model DirectBookingDiscountConfig {
 }
 
 model DirectBookingPricingSnapshot {
+  roomSelection Json?
+  roomStays ReservationRoomStay[]
   id String @id @default(cuid())
   propertyId String
   property Property @relation(fields: [propertyId], references: [id], onDelete: Restrict)
@@ -3873,4 +3876,17 @@ model MessageDeliveryReceipt {
   @@unique([provider, accountKey, eventKey])
   @@index([provider, accountKey, providerMessageId], map: "MessageDeliveryReceipt_provider_account_message_idx")
   @@index([receivedAt])
+}
+
+model ReservationRoomStay {
+  id String @id @default(cuid())
+  reservationId String
+  reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  snapshotId String
+  snapshot DirectBookingPricingSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Restrict)
+  lineId String
+  categoryId String
+  occupants Int
+  @@unique([snapshotId, lineId])
+  @@index([reservationId])
 }
