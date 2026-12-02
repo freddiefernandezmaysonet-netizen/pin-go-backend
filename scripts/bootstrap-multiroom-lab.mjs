@@ -33,7 +33,7 @@ try {
     });
     await tx.propertyRoomCategory.upsert({
       where: { propertyId_name: { propertyId: "multiroom-lab-parador", name: "Suite" } },
-      update: {}, create: { propertyId: "multiroom-lab-parador", name: "Suite", baseType: "SUITE", maxOccupants: 4,
+      update: {}, create: { propertyId: "multiroom-lab-parador", name: "Suite", baseType: "SUITE", nightlyRate: 150, maxOccupants: 4,
         rooms: { create: [{ label: "201" }] } },
     });
   });

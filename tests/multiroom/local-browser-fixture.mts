@@ -15,7 +15,7 @@ const org=await db.organization.create({data:{name:'Lab',slug:'lab',publicBookin
 const prop=await db.property.create({data:{name:'Parador',slug:'parador',organizationId:org.id,isPublicBookable:true,baseNightlyRate:100,cleaningFee:30,maxGuests:4,timezone:'America/Puerto_Rico',checkInTime:'16:00',checkOutTime:'12:00'}});
 await db.propertyGuestAgreement.create({data:{propertyId:prop.id,version:'lab-v1',title:'Guest agreement',agreementText:'Synthetic parador terms.',requiresIdentityVerification:false}});
 const category = await db.propertyRoomCategory.create({data:{propertyId:prop.id,name:'Double',maxOccupants:2,rooms:{create:[{label:'101'},{label:'102'}]}}});
-const suite = await db.propertyRoomCategory.create({data:{propertyId:prop.id,name:'Suite',maxOccupants:4,rooms:{create:[{label:'201'}]}}});
+const suite = await db.propertyRoomCategory.create({data:{propertyId:prop.id,name:'Suite',nightlyRate:150,maxOccupants:4,rooms:{create:[{label:'201'}]}}});
 process.env.MULTIROOM_LAB_PROPERTY_ID=prop.id;
 const nock=createRequire(join(process.env.PARADOR_TEST_RUNTIME!, 'package.json'))('nock');
 nock.disableNetConnect();
@@ -42,7 +42,7 @@ app.post('/v1/checkout/sessions',(req,res)=>{
  assert.equal(req.headers['stripe-account'],account);
  const amount=Number(req.body.line_items[0].price_data.unit_amount);
  sequence++;
- assert.equal(amount,sequence===1?43000:23000);
+ assert.equal(amount,sequence===1?53000:23000);
  session={id:'cs_test_browser_parador_'+sequence,object:'checkout.session',url:'http://127.0.0.1:4317/simulated-checkout',metadata:req.body.metadata,amount_total:amount,currency:'usd',livemode:false};
  successUrl=req.body.success_url.replace("{CHECKOUT_SESSION_ID}",session.id);
  res.json(session);

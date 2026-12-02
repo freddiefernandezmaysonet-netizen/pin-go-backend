@@ -25,7 +25,7 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='Remove room').last.click()
     page.get_by_role('button',name='+ Add room').click()
     if start == '01':
-     page.locator('.pbe-room-list fieldset').last.get_by_label('Category').select_option(label='Suite')
+     page.locator('.pbe-room-list fieldset').last.get_by_label('Category').select_option(label='Suite · $150.00 / night')
     page.locator('.pbe-room-list fieldset').first.get_by_label('Adults').select_option('1')
     page.locator('.pbe-room-list fieldset').last.get_by_label('Children').select_option('2' if start == '01' else '1')
    if rooms == 2 and start == '08':

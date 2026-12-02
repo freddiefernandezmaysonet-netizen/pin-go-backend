@@ -14,6 +14,7 @@ type CalculateDirectBookingPricingInput = {
   excludeReservationId?: string;
   includeAuditEntries?: boolean;
   roomCount?: number;
+  categoryRates?: (number | null)[];
 };
 
 function toMoney(value: unknown) {
@@ -726,7 +727,9 @@ const nightlyRates = stayDates.map((date) => {
 
   return {
     date: dateKey,
-    rate: toMoney(finalRate * (input.roomCount ?? 1)),
+    rate: toMoney(input.categoryRates?.length
+      ? input.categoryRates.reduce<number>((sum, fixedRate) => sum + (fixedRate ?? finalRate), 0)
+      : finalRate * (input.roomCount ?? 1)),
     reason: normalizedAppliedRules[0],
     appliedRules: normalizedAppliedRules,
     pricingBreakdown,

@@ -1487,10 +1487,12 @@ publicBookingRouter.post("/quote", async (req, res) => {
       });
     }
 
-    const roomSelection = paradorSelection(await doubleInventory(prisma, property.id), req.body.roomCount, req.body.guestCount, req.body.roomGuests);
+    const inventory = await doubleInventory(prisma, property.id);
+    const roomSelection = paradorSelection(inventory, req.body.roomCount, req.body.guestCount, req.body.roomGuests);
     if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
     const pricing = await calculateDiscountedDirectQuote({
       roomCount: roomSelection.length || 1,
+      categoryRates: roomSelection.map(line => inventory?.categories.find(c => c.categoryId === line.categoryId)?.nightlyRate ?? null),
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
@@ -1780,6 +1782,7 @@ const roomSelection = paradorSelection(inventory, req.body.roomCount, totalGuest
 if (!roomSelection) return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
 const pricing = await calculateDiscountedDirectQuote({
   roomCount: roomSelection.length || 1,
+      categoryRates: roomSelection.map(line => inventory?.categories.find(c => c.categoryId === line.categoryId)?.nightlyRate ?? null),
   propertyId: property.id,
   checkIn: stayDates.checkIn,
   checkOut: stayDates.checkOut,
