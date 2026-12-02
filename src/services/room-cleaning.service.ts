@@ -1,3 +1,4 @@
+import { roomBookingPilotIds } from "./direct-booking-parador-lab";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 type Cleaner = { id: string; organizationId: string };
@@ -7,6 +8,20 @@ type RoomContext = { roomId: string; departure: string };
 
 // The same eligibility query powers the cleaner's list and rechecks every write.
 async function dueRooms(db: Pick<PrismaClient, "$queryRaw">, staff: Cleaner, now: Date, stayId?: string) {
+  const pilots = roomBookingPilotIds();
+  // A scheduled arrival in the simulated pilot is still waiting outside
+  // until that exact room has a delivery. Whole-property occupancy still blocks.
+  const waitingArrival = pilots.length ? Prisma.sql`AND NOT (
+    p.id IN (${Prisma.join(pilots)}) AND other.source IS NOT DISTINCT FROM 'DIRECT_BOOKING'
+    AND other."externalProvider" IS NOT DISTINCT FROM 'PIN_GO_DIRECT' AND other."checkOut" > ${now}
+    AND other."checkIn" >= r."checkOut"
+    AND EXISTS (SELECT FROM "ReservationRoomStay" incoming WHERE incoming."reservationId" = other.id
+      AND incoming."roomId" = room.id)
+    AND NOT EXISTS (SELECT FROM "ReservationRoomStay" incoming WHERE incoming."reservationId" = other.id AND incoming."roomId" IS NULL)
+    AND NOT EXISTS (SELECT FROM "LabRoomAccessDelivery" d JOIN "ReservationRoomStay" x ON x.id = d."stayId"
+      WHERE x."reservationId" = other.id AND d."roomId" = room.id)
+    AND NOT EXISTS (SELECT FROM "AccessGrant" g WHERE g."reservationId" = other.id AND g.type = 'GUEST' AND g.status <> 'REVOKED')
+  )` : Prisma.empty;
   return db.$queryRaw<RoomTask[]>(Prisma.sql`
     SELECT s.id, room.id AS "roomId", room.label, p.name AS "propertyName",
       r."checkOut" AS departure, p.timezone,
@@ -36,6 +51,7 @@ async function dueRooms(db: Pick<PrismaClient, "$queryRaw">, staff: Cleaner, now
       AND NOT EXISTS (
         SELECT 1 FROM "Reservation" other WHERE other."propertyId" = p.id AND other.id <> r.id
           AND other.status = 'ACTIVE' AND other."checkOut" > r."checkOut" AND other."checkIn" <= ${now}
+          ${waitingArrival}
           AND (NOT EXISTS (SELECT FROM "ReservationRoomStay" x WHERE x."reservationId" = other.id)
             OR EXISTS (SELECT FROM "ReservationRoomStay" x WHERE x."reservationId" = other.id
               AND (x."roomId" IS NULL OR x."roomId" = room.id))))

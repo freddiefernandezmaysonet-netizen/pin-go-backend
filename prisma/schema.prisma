@@ -3885,7 +3885,21 @@ model MessageDeliveryReceipt {
   @@index([receivedAt])
 }
 
+model LabRoomAccessDelivery {
+  stayId String @id
+  stay ReservationRoomStay @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  roomId String
+  lockId String
+  turnoverStayId String
+  cleanedAt DateTime
+  checkIn DateTime
+  checkOut DateTime
+  simulatedCode String @unique
+  deliveredAt DateTime
+}
+
 model ReservationRoomStay {
+  labDelivery LabRoomAccessDelivery?
   cleanedAt DateTime?
   cleanedByStaffId String?
   cleanedRoomId String?

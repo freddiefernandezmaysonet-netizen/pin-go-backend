@@ -30,7 +30,7 @@ export type GuestAccessReadinessResult = {
 };
 
 export async function evaluateGuestAccessReadiness(
-  prisma: PrismaClient,
+  prisma: Pick<PrismaClient, "reservation">,
   reservationId: string,
   options?: {
     persist?: boolean;

@@ -1,3 +1,4 @@
+import { dispatchLabRoomAccess } from "./services/lab-room-access.service";
 import { recoverPendingCheckouts } from "./services/parador-checkout-recovery.js";
 import { roomBookingPilotIds } from "./services/direct-booking-parador-lab.js";
 import checkoutStripe from "./billing/stripe";
@@ -472,6 +473,16 @@ export default app;
 app.listen(PORT, () => {
   console.log(`🚀 Pin&Go API running on port ${PORT}`);
   for (const propertyId of roomBookingPilotIds()) {
+    let dispatching = false;
+    const dispatch = async () => {
+      if (dispatching) return;
+      dispatching = true;
+      try { await dispatchLabRoomAccess(prisma, propertyId); }
+      catch { console.warn("LAB_ROOM_ACCESS_TICK_FAILED"); }
+      finally { dispatching = false; }
+    };
+    void dispatch();
+    setInterval(dispatch, 15000).unref();
     let running = false;
     const recover = async () => {
       if (running) return;

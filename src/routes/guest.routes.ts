@@ -1,3 +1,4 @@
+import { readLabRoomInbox } from "../services/lab-room-access.service";
 import { isChannexGuestRegistrationExempt } from "../services/guest-registration-channel.policy";
 import { buildGuestAppRouter, renderGuestAppEntry } from "./guest-app.routes";
 import {
@@ -438,6 +439,7 @@ export function buildGuestRouter(prisma: PrismaClient) {
         },
         include: {
           property: true,
+          roomStays: {select:{id:true},take:1},
           accessGrants: {
             where: { type: AccessGrantType.GUEST },
             orderBy: { startsAt: "asc" },
@@ -461,6 +463,19 @@ export function buildGuestRouter(prisma: PrismaClient) {
         );
       }
 
+      if (reservation.roomStays?.length) {
+        const messages = await readLabRoomInbox(prisma, reservation.id, token);
+        const es = reservation.preferredLanguage !== "en";
+        const title = es ? "Acceso por habitación" : "Room access";
+        res.setHeader("Cache-Control", "private, no-store");
+        res.setHeader("Referrer-Policy", "no-referrer");
+        return res.type("html").send(renderPage({ title, badge:{text:es ? "Laboratorio" : "Laboratory",tone:"warn"},
+          body: `<h1>${title}</h1><p>${es ? "Buzón de prueba. Los códigos son simulados." : "Test inbox. Codes are simulated."}</p>
+            ${messages.length ? messages.map(m => `<section class="card"><h2>${es ? "Habitación" : "Room"} ${escapeHtml(m.label ?? "—")}</h2>
+              <p>${m.code ? escapeHtml(m.code) : es ? "Acceso pendiente" : "Access pending"}</p></section>`).join("") :
+              es ? "Acceso no disponible" : "Access unavailable"}
+            ${messages.some(m => !m.code) ? '<script>setTimeout(function(){location.reload()},15000)</script>' : ""}` }));
+      }
       const grants = reservation.accessGrants ?? [];
       const active = grants.find((g) => g.status === AccessStatus.ACTIVE) ?? null;
       const pending = grants.find((g) => g.status === AccessStatus.PENDING) ?? null;
