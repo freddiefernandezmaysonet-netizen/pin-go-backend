@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { parsePropertyArrivalLocation } from "../services/property-arrival-location.js";
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
@@ -18,18 +17,6 @@ function parseOptionalCoordinate(value: unknown): number | null {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : NaN;
 }
-
-const category = z.object({
-  name: z.string().trim().min(1).max(100),
-  maxOccupants: z.number().int().positive(),
-  rooms: z.array(z.string().trim().min(1).max(80)).min(1),
-});
-const roomSetup = z.array(category).min(1).superRefine((categories, ctx) => {
-  const unique = (values: string[]) => new Set(values.map(v => v.toLowerCase())).size === values.length;
-  if (!unique(categories.map(c => c.name)) || !unique(categories.flatMap(c => c.rooms))) {
-    ctx.addIssue({ code: "custom", message: "Duplicate category or room" });
-  }
-});
 
 export function buildCreatePropertyRouter(prisma: PrismaClient) {
   const router = Router();
@@ -155,17 +142,9 @@ export function buildCreatePropertyRouter(prisma: PrismaClient) {
       let arrivalLocation;
       try { arrivalLocation = parsePropertyArrivalLocation(req.body ?? {}); }
       catch (error) { return res.status(400).json({ ok: false, error: (error as Error).message }); }
-      const categories = roomSetup.optional().safeParse(req.body?.roomCategories);
-      if (!categories.success) {
-        return res.status(400).json({ ok: false, error: "INVALID_ROOM_CONFIGURATION" });
-      }
-      const configured = categories.data ?? [];
       const property = await prisma.property.create({
         data: {
           organizationId: orgId,
-          ...(configured.length ? { roomCategories: { create: configured.map(c => ({
-            name: c.name, maxOccupants: c.maxOccupants, rooms: { create: c.rooms.map(label => ({ label })) },
-          })) } } : {}),
           name,
           address1,
           ...arrivalLocation,

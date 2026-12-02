@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import express from "express";
 import { PrismaClient } from "@prisma/client";
-import { buildCreatePropertyRouter } from "../../src/routes/properties.create.route.ts";
+import { buildPropertiesRouter } from "../../src/routes/properties.route.ts";
 
 const url = new URL(process.env.DATABASE_URL ?? "");
 assert.equal(process.env.NODE_ENV, "test");
@@ -15,7 +15,7 @@ const app = express();
 app.use(express.json(), (req, res, next) => {
   Object.assign(req, { user: { id: "fixture", orgId: org.id, role: "ORG_ADMIN" } });
   next();
-}, buildCreatePropertyRouter(db));
+}, buildPropertiesRouter(db));
 const server = app.listen(0, "127.0.0.1");
 await once(server, "listening");
 try {
@@ -30,7 +30,9 @@ try {
   for (const selection of [undefined, [doubles, suite]]) {
     const response = await create(selection);
     assert.equal(response.status, 201);
-    const { property } = await response.json();
+    const { property, item } = await response.json();
+    assert.ok(property.id);
+    assert.equal(item.id, property.id);
     const categories = await db.propertyRoomCategory.findMany({ where: { propertyId: property.id },
       orderBy: { name: "asc" }, include: { rooms: { orderBy: { label: "asc" } } } });
     assert.deepEqual(categories.map(c => ({name:c.name, maxOccupants:c.maxOccupants, rooms:c.rooms.map(r=>r.label)})), selection ?? []);
