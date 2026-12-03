@@ -152,7 +152,9 @@ holidayPricings: {
   }
   const property = foundProperty;
 
-  if (!property.baseNightlyRate) {
+  const fixedRate = input.categoryRates?.length && input.categoryRates.every(rate => rate != null && rate > 0)
+    ? input.categoryRates[0] : null;
+  if (!property.baseNightlyRate && !fixedRate) {
     throw new Error("Property is missing baseNightlyRate");
   }
 
@@ -201,7 +203,7 @@ const occupancyBlockedDates = await prisma.propertyBlockedDate.findMany({
   },
 });
 
-  const fallbackNightlyRate = toMoney(property.baseNightlyRate);
+  const fallbackNightlyRate = toMoney(property.baseNightlyRate ?? fixedRate);
  const minimumNightlyRate =
   property.minimumNightlyRate != null ? toMoney(property.minimumNightlyRate) : null;
 
@@ -736,7 +738,9 @@ const nightlyRates = stayDates.map((date) => {
   };
 }); 
 
-const nightlyRate = fallbackNightlyRate;
+const nightlyRate = input.categoryRates?.length
+  ? toMoney(input.categoryRates.reduce<number>((sum, rate) => sum + (rate ?? fallbackNightlyRate), 0))
+  : fallbackNightlyRate;
 const cleaningFee = toMoney(property.cleaningFee);
 const nightlySubtotal = toMoney(
   nightlyRates.reduce((sum, item) => sum + item.rate, 0)
