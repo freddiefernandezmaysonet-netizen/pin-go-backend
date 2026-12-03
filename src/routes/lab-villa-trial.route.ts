@@ -24,12 +24,12 @@ export function buildVillaTrialRouter(db: PrismaClient) {
     const send = req.method === "POST";
     if (send && req.headers.origin !== origin) return res.sendStatus(403);
     if (!send && req.method !== "GET") return res.sendStatus(405);
-    function page(message: string, enable = false) {
-      return res.type("html").send(`<!doctype html><html lang="es"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prueba de la 101</title><main style="font:18px system-ui;max-width:38rem;margin:3rem auto;padding:1rem"><h1>Villa Collores · 101</h1><p>${message}</p>${enable ? '<form method="post"><button>Enviar código temporal de la 101</button></form>' : ''}</main></html>`);
+    function page(message: string, enable = false, bookingPath?: string) {
+      return res.type("html").send(`<!doctype html><html lang="es"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prueba de la 101</title><main style="font:18px system-ui;max-width:38rem;margin:3rem auto;padding:1rem"><h1>Villa Collores · 101</h1><p>${message}</p>${bookingPath ? `<a href="${bookingPath}">Abrir reserva de prueba de Villa Collores</a>` : ""}${enable ? '<form method="post"><button>Enviar código temporal de la 101</button></form>' : ''}</main></html>`);
     }
 
     try {
-      const property = await db.property.findFirst({where:{id:villa, organizationId:user.orgId,status:"ACTIVE"}});
+      const property = await db.property.findFirst({where:{id:villa, organizationId:user.orgId,status:"ACTIVE"},include:{organization:{select:{slug:true,publicBookingEnabled:true,stripeConnectAccountId:true}}}});
       if (!property) return res.sendStatus(404);
       const inspect = async () => db.$transaction(async tx => {
         const now = new Date();
@@ -45,7 +45,23 @@ export function buildVillaTrialRouter(db: PrismaClient) {
           checkIn:{lte:now},checkOut:{gt:now},roomStays:{some:{roomId:first.id}}},take:2,include:{roomStays:true}});
         const booking = candidates[0];
         if (candidates.length !== 1 || !booking || booking.roomStays.length !== 2 || !booking.roomStays.some(s=>s.roomId===second.id)) {
-          return {message:"Hace falta una reserva directa de prueba vigente para la 101 y la 102, con el correo acordado y el pago en modo de prueba confirmado."} as const;
+          if (candidates.length) return {message:"Hay una reserva vigente, pero la asignación no identifica una única reserva con la 101 y la 102. Revisa las habitaciones en Reservaciones."} as const;
+          const upcoming = await tx.reservation.findFirst({
+            where:{propertyId:villa,guestEmail:{equals:recipient,mode:"insensitive"},source:"DIRECT_BOOKING",
+              externalProvider:"PIN_GO_DIRECT",status:"ACTIVE",paymentState:"PAID",checkIn:{gt:now},
+              AND:[{roomStays:{some:{roomId:first.id}}},{roomStays:{some:{roomId:second.id}}}]},
+            select:{checkIn:true},orderBy:{checkIn:"asc"},
+          });
+          if (upcoming) {
+            const arrival = new Intl.DateTimeFormat("es-PR",{timeZone:"America/Puerto_Rico",dateStyle:"long",timeStyle:"short"}).format(upcoming.checkIn);
+            return {message:"La reserva de prueba ya existe. La ventana de acceso abre el "+arrival+" (Puerto Rico)."} as const;
+          }
+          if (!process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_")) return {message:"Falta configurar Stripe en modo de prueba en api-multiroom. Se necesita la clave secreta de prueba para preparar la reserva."} as const;
+          if (!property.organization.publicBookingEnabled || !property.isPublicBookable || !property.organization.slug || !property.slug)
+            return {message:"La página de reserva directa de Villa Collores está pendiente de publicación en el laboratorio. Revisa la configuración de reservas directas de la organización y de la propiedad."} as const;
+          if (!property.organization.stripeConnectAccountId) return {message:"Falta vincular la cuenta de Stripe Connect de prueba de la organización en Payments & Payouts."} as const;
+          const bookingPath = "/book/"+encodeURIComponent(property.organization.slug)+"/"+encodeURIComponent(property.slug);
+          return {message:"Reserva dos habitaciones Double con el correo acordado y completa el Checkout de Stripe en modo de prueba. El acceso se habilita a partir del check-in, una vez completados el pre-check-in y la limpieza de la 101.", bookingPath} as const;
         }
         const stay = booking.roomStays.find(s=>s.roomId===first.id)!;
         if (!await readyTrialStay(tx,booking.id,stay.id)) return {message:"La 101 todavía está pendiente. Comprueba el pre-check-in y la limpieza de la última salida de esa habitación."} as const;
@@ -61,7 +77,7 @@ export function buildVillaTrialRouter(db: PrismaClient) {
           "Ya se registró un intento para esta prueba. Comprueba el resultado antes de emitir otra credencial.");
       }
       const check = await inspect();
-      if (!check.booking) return page(check.message);
+      if (!check.booking) return page(check.message, false, check.bookingPath);
       if (!send) return page("La 101 está lista. El código tendrá una vigencia máxima de una hora.", true);
       const now = new Date();
       const end = new Date(Math.min(check.booking.checkOut.getTime(),now.getTime()+hour));
