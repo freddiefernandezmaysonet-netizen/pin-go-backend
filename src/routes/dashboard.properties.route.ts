@@ -429,6 +429,7 @@ dashboardPropertiesRouter.get(
           select: {
           id: true,
           name: true,
+          roomCategories: { orderBy: { name: "asc" }, select: { id: true, name: true, nightlyRate: true } },
           address1: true,
           complexName: true,
           unitNumber: true,
@@ -544,6 +545,21 @@ dashboardPropertiesRouter.patch(
       const user = (req as any).user;
       const orgId = user.orgId as string;
       const { id } = req.params;
+
+      const rates = req.body.roomCategoryRates;
+      const validRate = (value: unknown) => value === null ||
+        (typeof value === "number" && value > 0 && value <= 99999999.99 &&
+          Number(value.toFixed(2)) === value);
+      if (rates !== undefined) {
+        if (!["ADMIN", "ORG_ADMIN", "PLATFORM_ADMIN"].includes(user.role)) {
+          return res.status(403).json({ error: "Administrator access required to edit room rates" });
+        }
+        if (!Array.isArray(rates) || rates.some(rate => !rate || typeof rate.id !== "string" ||
+            !validRate(rate.nightlyRate) || !validRate(rate.previousRate)) ||
+            new Set(rates.map(rate => rate.id)).size !== rates.length) {
+          return res.status(400).json({ error: "Invalid room category rates" });
+        }
+      }
 
     const {
   name,
@@ -1112,6 +1128,13 @@ if (checkOutTime !== undefined) {
       const propertyMutationAt = new Date();
 
       const updated = await prisma.$transaction(async (tx) => {
+        for (const rate of rates ?? []) {
+          const result = await tx.propertyRoomCategory.updateMany({
+            where: { id: rate.id, propertyId: existing.id, nightlyRate: rate.previousRate },
+            data: { nightlyRate: rate.nightlyRate },
+          });
+          if (result.count !== 1) throw new Error("ROOM_CATEGORY_RATE_CONFLICT");
+        }
         const persistedProperty = await tx.property.update({
         where: { id: existing.id },
         data,
@@ -1271,6 +1294,9 @@ if (marketChanged) {
   distributionSyncResult,
 });
     } catch (error: any) {
+      if (error?.message === "ROOM_CATEGORY_RATE_CONFLICT") {
+        return res.status(409).json({ error: "Room category changed. Reload before saving the rate." });
+      }
       console.error("PATCH /api/dashboard/properties/:id error", error);
       return res.status(500).json({
         ok: false,
