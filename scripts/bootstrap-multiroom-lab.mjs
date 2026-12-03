@@ -19,6 +19,23 @@ try {
       create: { email: "host@multiroom.example.invalid", role: "ORG_ADMIN",
         passwordHash: await bcrypt.hash(password, 12), organizationId: organization.id },
     });
+    const villa = await tx.property.findFirstOrThrow({
+      where: { id: "cmx6c1adl0001n418ehy0gp5g", organizationId: organization.id },
+      select: { id: true },
+    });
+    const subscription = await tx.subscription.findUnique({ where: { organizationId: organization.id } });
+    if (subscription?.stripeSubscriptionId || subscription?.stripeCustomerId) {
+      throw new Error("Expected a local laboratory subscription");
+    }
+    const active = await tx.lock.count({ where: { isActive: true, property: { organizationId: organization.id } } });
+    const villaLocks = await tx.lock.count({ where: { isActive: true, propertyId: villa.id } });
+    const entitledLocks = Math.max(subscription?.entitledLocks ?? 0, active + (villaLocks === 0 ? 1 : 0));
+    await tx.subscription.upsert({
+      where: { organizationId: organization.id },
+      create: { organizationId: organization.id, status: "TRIALING", entitledLocks },
+      update: { status: "TRIALING", entitledLocks },
+    });
+    console.info("MULTIROOM_LAB_LOCK_CAPACITY", { entitledLocks, active, villaLocks, remaining: entitledLocks - active });
     await tx.property.upsert({
       where: { id: "multiroom-lab-parador" }, update: {},
       create: { id: "multiroom-lab-parador", name: "Parador de prueba", slug: "parador",
