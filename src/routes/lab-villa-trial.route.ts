@@ -1,0 +1,97 @@
+import type { PrismaClient } from "@prisma/client";
+import { Router } from "express";
+import { requireAuth } from "../middleware/requireAuth";
+import { readyTrialStay } from "../services/lab-room-access.service";
+import { activateGrant, deactivateGrant } from "../services/ttlock/ttlock.brain";
+import { decryptAccessCode } from "../services/access-code-crypto.service";
+import { sendGuestAccessPasscodeEmail } from "../lib/mailer";
+import { isParadorLab } from "../services/direct-booking-parador-lab";
+
+const villa = "cmx6c1adl0001n418ehy0gp5g";
+const origin = "https://dashboard-multiroom-laboratorio.up.railway.app";
+const trialId = "lab-villa-101-first-physical-test";
+const route = "/api/lab/villa-101";
+const hour = 3600000;
+
+export function buildVillaTrialRouter(db: PrismaClient) {
+  const router = Router();
+  router.all(route, requireAuth, async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const user = (req as any).user;
+    const recipient = process.env.MULTIROOM_TEST_RECIPIENT?.trim().toLowerCase();
+    if (!isParadorLab(villa) || process.env.RAILWAY_PROJECT_ID !== "0aabf62e-9ec6-49ae-9eaa-72e865a11987" ||
+        !recipient || !user?.orgId || !["ORG_ADMIN","ADMIN"].includes(user.role)) return res.sendStatus(404);
+    const send = req.method === "POST";
+    if (send && req.headers.origin !== origin) return res.sendStatus(403);
+    if (!send && req.method !== "GET") return res.sendStatus(405);
+    function page(message: string, enable = false) {
+      return res.type("html").send(`<!doctype html><html lang="es"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prueba de la 101</title><main style="font:18px system-ui;max-width:38rem;margin:3rem auto;padding:1rem"><h1>Villa Collores · 101</h1><p>${message}</p>${enable ? '<form method="post"><button>Enviar código temporal de la 101</button></form>' : ''}</main></html>`);
+    }
+
+    try {
+      const property = await db.property.findFirst({where:{id:villa, organizationId:user.orgId,status:"ACTIVE"}});
+      if (!property) return res.sendStatus(404);
+      const inspect = async () => db.$transaction(async tx => {
+        const now = new Date();
+        const rooms = await tx.propertyRoom.findMany({where:{category:{propertyId:villa},label:{in:["101","102"]}},include:{lock:true}});
+        const first = rooms.find(r => r.label === "101");
+        const second = rooms.find(r => r.label === "102");
+        if (rooms.length !== 2 || !first?.lock?.isActive || first.lock.propertyId !== villa ||
+            (first.lock.ttlockLockName !== "T1_f23fbe") || !second || second.lockId) {
+          return {message:"Revisa la asignación de T1_f23fbe a la 101 y deja la 102 sin vincular."} as const;
+        }
+        const candidates = await tx.reservation.findMany({where:{propertyId:villa,guestEmail:{equals:recipient,mode:"insensitive"},
+          source:"DIRECT_BOOKING",externalProvider:"PIN_GO_DIRECT",status:"ACTIVE",paymentState:"PAID",
+          checkIn:{lte:now},checkOut:{gt:now},roomStays:{some:{roomId:first.id}}},take:2,include:{roomStays:true}});
+        const booking = candidates[0];
+        if (candidates.length !== 1 || !booking || booking.roomStays.length !== 2 || !booking.roomStays.some(s=>s.roomId===second.id)) {
+          return {message:"Hace falta una reserva directa de prueba vigente para la 101 y la 102, con el correo acordado y el pago en modo de prueba confirmado."} as const;
+        }
+        const stay = booking.roomStays.find(s=>s.roomId===first.id)!;
+        if (!await readyTrialStay(tx,booking.id,stay.id)) return {message:"La 101 todavía está pendiente. Comprueba el pre-check-in y la limpieza de la última salida de esa habitación."} as const;
+        if (!process.env.RESEND_API_KEY?.startsWith("re_") || !await tx.tTLockAuth.findUnique({where:{organizationId:user.orgId},select:{organizationId:true}})) {
+          return {message:"Revisa la conexión de TTLock y la clave de envío de Resend en el laboratorio."} as const;
+        }
+        return {booking, lock:first.lock, roomId:first.id} as const;
+      },{isolationLevel:"RepeatableRead"});
+
+      const existing = await db.accessGrant.findUnique({where:{id:trialId}});
+      if (existing) {
+        return page(typeof (existing.ttlockPayload as Record<string,unknown> | null)?.labEmailAcceptedId === "string" ? "Resend aceptó el correo de la 101. Comprueba la bandeja de entrada y prueba el código durante la vigencia indicada." :
+          "Ya se registró un intento para esta prueba. Comprueba el resultado antes de emitir otra credencial.");
+      }
+      const check = await inspect();
+      if (!check.booking) return page(check.message);
+      if (!send) return page("La 101 está lista. El código tendrá una vigencia máxima de una hora.", true);
+      const now = new Date();
+      const end = new Date(Math.min(check.booking.checkOut.getTime(),now.getTime()+hour));
+      if (end <= now) return page("La reserva ya terminó.");
+      const issued = await db.accessGrant.createMany({data:[{id:trialId,reservationId:check.booking.id,
+        lockId:check.lock.id,type:"GUEST",method:"PASSCODE_TIMEBOUND",status:"PENDING",startsAt:now,endsAt:end}],skipDuplicates:true});
+      if (!issued.count) return page("La prueba ya tiene un intento registrado.");
+      const before = await inspect();
+      if (before.booking?.id !== check.booking.id || before.lock?.id !== check.lock.id) {
+        await db.accessGrant.update({where:{id:trialId},data:{status:"FAILED"}});
+        return page("La asignación o la reserva cambió.");
+      }
+      await activateGrant(trialId);
+      const grant = await db.accessGrant.findUniqueOrThrow({where:{id:trialId},include:{secureAccessCode:true}});
+      const final = await inspect();
+      if (grant.status !== "ACTIVE" || !grant.ttlockKeyboardPwdId || !grant.secureAccessCode ||
+          final.booking?.id !== check.booking.id || final.lock?.id !== check.lock.id || new Date() >= end) {
+        if (grant.status === "ACTIVE") await deactivateGrant(trialId);
+        return page("El acceso y su vigencia requieren revisión.");
+      }
+      const result = await sendGuestAccessPasscodeEmail({to:recipient,guestName:check.booking.guestName,
+        propertyName:"Villa Collores · habitación 101",reservationNumber:check.booking.reservationNumber ?? "Prueba",
+        passcode:decryptAccessCode(grant.secureAccessCode.accessCodeEnc),unlockKey:grant.unlockKey,
+        validFrom:now,validUntil:end,propertyTimeZone:property.timezone,preferredLanguage:"es"});
+      if (result.mode !== "resend" || !result.data?.id) return page("La aceptación del correo requiere verificación.");
+      await db.accessGrant.update({where:{id:trialId},data:{ttlockPayload:{...(grant.ttlockPayload as Record<string,any> ?? {}),labEmailAcceptedId:result.data.id}}});
+      return page("Resend aceptó el correo para la habitación 101. Prueba el código durante la vigencia indicada en el mensaje.");
+    } catch {
+      return res.status(503).type("text").send("La prueba requiere revisión. Actualiza para consultar si ya se registró un intento.");
+    }
+  });
+  return router;
+}
