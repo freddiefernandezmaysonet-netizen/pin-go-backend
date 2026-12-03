@@ -1,3 +1,4 @@
+import { buildVillaTrialRouter } from "./routes/lab-villa-trial.route";
 import { dispatchLabRoomAccess } from "./services/lab-room-access.service";
 import { recoverPendingCheckouts } from "./services/parador-checkout-recovery.js";
 import { roomBookingPilotIds } from "./services/direct-booking-parador-lab.js";
@@ -316,6 +317,7 @@ if (process.env.NODE_ENV !== "production") {
 // =====================
 app.use(meRouter);
 app.use(orgTtlockStatusRouter);
+app.use(buildVillaTrialRouter(prisma));
 app.use(buildGuestRouter(prisma));
 app.use("/api/ingest", ingestRoutes);
 
