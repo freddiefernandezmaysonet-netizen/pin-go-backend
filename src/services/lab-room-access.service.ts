@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { evaluateGuestAccessReadiness } from "./guest-access-readiness.service";
 import { isParadorLab } from "./direct-booking-parador-lab";
 
-type RoomMessage = { label: string | null; code: string | null };
+type RoomMessage = { stayId: string; label: string | null; code: string | null };
 
 async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, now: Date, dispatch: boolean,
   guestToken?: string): Promise<RoomMessage[]> {
@@ -19,7 +19,7 @@ async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, n
   const messages: RoomMessage[] = [];
   for (const stay of r.roomStays) {
     const room = stay.room;
-    const message: RoomMessage = {label:room?.label ?? null, code:null};
+    const message: RoomMessage = {stayId:stay.id, label:room?.label ?? null, code:null};
     messages.push(message);
     if (!ready || !room || !room.lock?.isActive || room.lock.propertyId !== r.propertyId ||
         room.categoryId !== stay.categoryId || room.category.propertyId !== r.propertyId) continue;
@@ -51,8 +51,15 @@ async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, n
   return messages;
 }
 
+/** Re-evaluate all assignment, occupancy, registration and cleaning gates before a physical trial. */
+export async function readyTrialStay(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
+  const rooms = await guestInbox(tx, reservationId, new Date(), false);
+  return rooms.some(room => room.stayId === stayId && room.code !== null);
+}
+
 export function readLabRoomInbox(db: PrismaClient, reservationId: string, token: string, now = new Date()) {
-  return db.$transaction(tx => guestInbox(tx,reservationId,now,false,token),{isolationLevel:"RepeatableRead"});
+  return db.$transaction(tx => guestInbox(tx,reservationId,now,false,token),{isolationLevel:"RepeatableRead"})
+    .then(rooms => rooms.map(({label, code}) => ({label, code})));
 }
 
 export async function dispatchLabRoomAccess(db: PrismaClient, propertyId: string, now = new Date()) {
