@@ -872,7 +872,15 @@ publicBookingRouter.get("/:organizationSlug", async (req, res) => {
 
     const publicBrand = await resolvePublicBookingBrandContext(organization.id);
 
-    return res.json({ ok: true, organization, publicBrand });
+    const properties = await Promise.all(organization.properties.map(async property => {
+      if (!isParadorLab(property.id)) return property;
+      const inventory = await doubleInventory(prisma, property.id);
+      const rates = inventory?.categories.map(category =>
+        category.nightlyRate ?? property.baseNightlyRate?.toNumber()
+      ).filter((rate): rate is number => rate != null) ?? [];
+      return { ...property, startingNightlyRate: rates.length ? Math.min(...rates) : null };
+    }));
+    return res.json({ ok: true, organization: { ...organization, properties }, publicBrand });
   } catch (error: any) {
     console.error("[public-booking list error]", error?.message ?? error);
     return res.status(500).json({ ok: false, error: "Failed to load booking site" });
@@ -1403,7 +1411,14 @@ publicBookingRouter.post("/calendar-rates", async (req, res) => {
       });
     }
 
+    const inventory = await doubleInventory(prisma, property.id);
+    const ids = req.body.categoryIds ?? (inventory ? [inventory.categoryId] : []);
+    if (!Array.isArray(ids) || (inventory && !ids.length) || ids.length > (inventory?.capacity ?? 0) ||
+        ids.some(id => !inventory?.categories.some(category => category.categoryId === id))) {
+      return res.status(400).json({ ok: false, error: "INVALID_ROOM_SELECTION" });
+    }
     const pricing = await calculateDirectBookingPricing({
+      categoryRates: ids.map(id => inventory!.categories.find(category => category.categoryId === id)!.nightlyRate),
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
@@ -1632,7 +1647,7 @@ if (guestAcceptedSecurePreCheckinRequirement !== true) {
       });
     }
 
-    if (!property.baseNightlyRate) {
+    if (!property.baseNightlyRate && !isParadorLab(property.id)) {
       return res.status(400).json({
         ok: false,
         error: "Property is missing baseNightlyRate",
