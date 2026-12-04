@@ -22,10 +22,10 @@ type DoubleInventory = { categoryId: string; capacity: number; categories?: Cate
 export async function doubleInventory(db: Pick<Prisma.TransactionClient, "propertyRoomCategory">, propertyId: string) {
   if (!isParadorLab(propertyId)) return null;
   const categories = await db.propertyRoomCategory.findMany({
-    where: { propertyId }, orderBy: [{name:"asc"},{id:"asc"}], select: { id: true, name: true, nightlyRate: true, maxOccupants: true, _count: { select: { rooms: true } } },
+    where: { propertyId }, orderBy: [{name:"asc"},{id:"asc"}], select: { listingPhotoUrl: true, listingDescription: true, id: true, name: true, nightlyRate: true, maxOccupants: true, _count: { select: { rooms: true } } },
   });
   const options = categories.filter(c => c._count.rooms > 0).map(c => ({
-    categoryId: c.id, capacity: c._count.rooms, maxOccupants: c.maxOccupants, name: c.name, nightlyRate: c.nightlyRate?.toNumber() ?? null,
+    photoUrl:c.listingPhotoUrl, description:c.listingDescription, categoryId: c.id, capacity: c._count.rooms, maxOccupants: c.maxOccupants, name: c.name, nightlyRate: c.nightlyRate?.toNumber() ?? null,
   }));
   if (!options.length) throw new Error("ROOM_INVENTORY_UNAVAILABLE");
   const primary = options.find(c => /^(double|doble)$/i.test(c.name)) ?? options[0];
