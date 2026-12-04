@@ -3899,6 +3899,9 @@ model LabRoomAccessDelivery {
 }
 
 model ReservationRoomStay {
+  initialPreparedRoomId String?
+  initialPreparedByUserId String?
+  initialPreparedAt DateTime?
   labDelivery LabRoomAccessDelivery?
   cleanedAt DateTime?
   cleanedByStaffId String?
