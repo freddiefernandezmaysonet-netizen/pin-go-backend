@@ -1,3 +1,4 @@
+import { isParadorLab } from "../services/direct-booking-parador-lab.js";
 import { Resend } from "resend";
 import { guestPinAIInformationEnabled } from "../pin-ai/guest-information-availability.js";
 import { getEmailSender } from "./email-senders.js";
@@ -1497,9 +1498,23 @@ const verificationBlock = demoPrecheckinRequired
     }
   }
 
+  let bookedRooms: Array<{ label: string; category: string } | null> | undefined;
+  const scope = input.pinAIPropertyScope;
+  if (!input.demoSimulation && scope && isParadorLab(scope.propertyId)) {
+    const { prisma } = await import("./prisma.js");
+    const stays = await prisma.reservationRoomStay.findMany({
+      where: { reservation: { propertyId: scope.propertyId, property: { organizationId: scope.organizationId },
+        OR: [{ reservationNumber }, { id: reservationNumber }], guestEmail: { equals: to, mode: "insensitive" } } },
+      orderBy: { lineId: "asc" },
+      select: { room: { select: { label: true, category: { select: { name: true } } } } },
+    });
+    bookedRooms = stays.map(({ room }) => room ? { label: room.label, category: room.category.name } : null);
+  }
+
   const emailHtml =
     buildGuestReservationEmail({
       mode: "DIRECT_BOOKING",
+      bookedRooms,
       pinAIEnabled,
 
       reservationNumber,
