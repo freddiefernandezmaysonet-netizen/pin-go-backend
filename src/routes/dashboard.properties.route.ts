@@ -1,3 +1,4 @@
+import { isParadorLab } from "../services/direct-booking-parador-lab";
 import { capturePublicBookingUrls, notifyPublicBookingChange } from "../services/public-booking-indexnow.service.js";
 import { reconcilePropertyCleanerAccess } from "../services/cleaner-access-property-reconcile.service";
 import { parsePropertyArrivalLocation } from "../services/property-arrival-location.js";
@@ -242,6 +243,29 @@ function buildGuestVerificationUrl(
   )}`;
 }
 
+dashboardPropertiesRouter.put("/api/dashboard/properties/:id/room-categories/:categoryId/listing", requireAuth, async (req, res) => {
+  const {id, categoryId} = req.params;
+  const user = (req as any).user;
+  if (!user?.orgId || !["ADMIN", "ORG_ADMIN", "PLATFORM_ADMIN"].includes(user.role)) return res.sendStatus(403);
+  if (!isParadorLab(id)) return res.sendStatus(404);
+  const {photoUrl, description} = req.body ?? {};
+  if (typeof photoUrl !== "string" || typeof description !== "string" || description.length > 2000 || photoUrl.length > 2048)
+    return res.sendStatus(400);
+  if (photoUrl.trim()) {
+    try {
+      const url = new URL(photoUrl.trim());
+      if (url.protocol !== "https:" || url.username || url.password) return res.sendStatus(400);
+    } catch { return res.sendStatus(400); }
+  }
+  try {
+    const updated = await prisma.propertyRoomCategory.updateMany({
+      where:{id:categoryId,propertyId:id,property:{organizationId:user.orgId,status:"ACTIVE"}},
+      data:{listingPhotoUrl:photoUrl.trim() || null, listingDescription:description.trim() || null},
+    });
+    return res.sendStatus(updated.count ? 204 : 404);
+  } catch { return res.sendStatus(500); }
+});
+
 dashboardPropertiesRouter.get(
   "/api/dashboard/properties",
   requireAuth,
@@ -260,7 +284,7 @@ dashboardPropertiesRouter.get(
           id: true,
           name: true,
           status: true,
-          roomCategories: { orderBy: { name: "asc" }, select: { baseType: true, id: true, name: true, maxOccupants: true,
+          roomCategories: { orderBy: { name: "asc" }, select: { listingPhotoUrl: true, listingDescription: true, baseType: true, id: true, name: true, maxOccupants: true,
             rooms: { orderBy: { label: "asc" }, select: { id: true, label: true, lockId: true } } } },
           locks: {
             where: { isActive: true },
