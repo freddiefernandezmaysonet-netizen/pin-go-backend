@@ -54,4 +54,44 @@ try {
         rooms: { create: [{ label: "201" }] } },
     });
   });
+
+const { tsImport } = await import("tsx/esm/api");
+const { createHash } = await import("node:crypto");
+const { sendDirectBookingGuestConfirmation } = await tsImport("../src/lib/mailer.ts", import.meta.url);
+const recipient = process.env.MULTIROOM_TEST_RECIPIENT?.trim().toLowerCase();
+if (!recipient || createHash("sha256").update(recipient).digest("hex") !==
+    "0922d23954c6e412f94ea6da3c6406ab63c3862fa6142b87f1e4cbd1447a474f") {
+  throw new Error("Unexpected laboratory recipient");
+}
+const reservationNumber = "PG-2026-000001";
+const booking = await db.reservation.findFirstOrThrow({ where: {
+  reservationNumber, propertyId: "cmx6c1adl0001n418ehy0gp5g", status: "ACTIVE",
+  paymentState: "PAID", source: "DIRECT_BOOKING", guestEmail: { equals: recipient, mode: "insensitive" },
+}, select: { id: true, propertyId: true } });
+const type = "DIRECT_BOOKING_GUEST_CONFIRMATION";
+const copyId = "lab-pg-000001-room-confirmation-copy-1";
+const original = await db.messageLog.findFirstOrThrow({ where: { reservationId: booking.id,
+  propertyId: booking.propertyId, channel: "email", provider: "resend", communicationType: type,
+  to: recipient, status: "SENT", providerMessageId: { not: null }, NOT: { id: copyId } } });
+const envelope = JSON.parse(original.body);
+const payload = envelope.retryPayload;
+const rooms = await db.reservationRoomStay.findMany({ where: { reservationId: booking.id },
+  select: {room: {select: {label: true, category: {select: {name:true, propertyId:true}}}}} });
+if (envelope.type !== type || payload?.to?.toLowerCase() !== recipient ||
+    payload.reservationNumber !== reservationNumber || !rooms.length ||
+    rooms.some(stay => !stay.room?.label || stay.room.category.propertyId !== booking.propertyId) ||
+    !process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") || !process.env.RESEND_API_KEY) {
+  throw new Error("Incomplete laboratory reservation or room assignment");
+}
+const claim = await db.messageLog.createMany({ data: [{id:copyId, channel:"email", to:recipient,
+  body:original.body, provider:"resend", status:"SENDING", organizationId:original.organizationId,
+  reservationId:booking.id, propertyId:booking.propertyId, communicationType:type}], skipDuplicates:true });
+if (claim.count === 1) {
+  const sent = await sendDirectBookingGuestConfirmation({...payload, to:recipient,
+    pinAIPropertyScope:{organizationId:original.organizationId, propertyId:booking.propertyId},
+    checkIn:new Date(payload.checkIn), checkOut:new Date(payload.checkOut)});
+  if (sent?.mode !== "resend" || !sent.data?.id) throw new Error("Provider acceptance missing");
+  await db.messageLog.update({where:{id:copyId},data:{status:"SENT",providerMessageId:sent.data.id}});
+}
+await db.messageLog.findFirstOrThrow({where:{id:copyId,status:"SENT",providerMessageId:{not:null}}});
 } finally { await db.$disconnect(); }
