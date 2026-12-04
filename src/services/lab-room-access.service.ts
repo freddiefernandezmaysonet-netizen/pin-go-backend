@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { evaluateGuestAccessReadiness } from "./guest-access-readiness.service";
 import { isParadorLab } from "./direct-booking-parador-lab";
 
-type RoomMessage = { stayId: string; label: string | null; code: string | null };
+type RoomMessage = { stayId: string; label: string | null; code: string | null; pending: string[] };
 
 async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, now: Date, dispatch: boolean,
   guestToken?: string): Promise<RoomMessage[]> {
@@ -15,27 +15,57 @@ async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, n
   });
   if (!r || !isParadorLab(r.propertyId) || r.source !== "DIRECT_BOOKING" || r.externalProvider !== "PIN_GO_DIRECT" ||
       r.property.status !== "ACTIVE" || r.status !== "ACTIVE" || r.checkOut <= now) return [];
-  const ready = now >= r.checkIn && (await evaluateGuestAccessReadiness(tx, r.id, {persist:false, now})).ready;
+  const readiness = await evaluateGuestAccessReadiness(tx, r.id, {persist:false, now});
+  const reasons = {
+    RESERVATION_NOT_ACTIVE: "La reserva no está activa.",
+    STAY_ALREADY_ENDED: "La estadía terminó.",
+    PAYMENT_NOT_PAID: "Falta confirmar el pago.",
+    GUEST_IDENTITY_NOT_VERIFIED: "Falta verificar la identidad del huésped.",
+    GUEST_AGREEMENT_SNAPSHOT_MISSING: "Falta el acuerdo asociado a esta reserva.",
+    GUEST_AGREEMENT_NOT_SIGNED: "Falta registrar la firma del acuerdo.",
+    GUEST_AGREEMENT_ACCEPTANCE_MISSING: "Falta registrar la aceptación del acuerdo.",
+    PROPERTY_RULES_NOT_ACCEPTED: "Falta registrar la aceptación de las reglas."
+  };
+  const pending = readiness.blockers.map(blocker => reasons[blocker]);
+  if (now < r.checkIn) pending.push("Todavía no ha comenzado la ventana de entrada.");
   const messages: RoomMessage[] = [];
   for (const stay of r.roomStays) {
     const room = stay.room;
-    const message: RoomMessage = {stayId:stay.id, label:room?.label ?? null, code:null};
+    const message: RoomMessage = {stayId:stay.id, label:room?.label ?? null, code:null, pending:[...pending]};
     messages.push(message);
-    if (!ready || !room || !room.lock?.isActive || room.lock.propertyId !== r.propertyId ||
-        room.categoryId !== stay.categoryId || room.category.propertyId !== r.propertyId) continue;
+    if (!room || !room.lock?.isActive || room.lock.propertyId !== r.propertyId ||
+        room.categoryId !== stay.categoryId || room.category.propertyId !== r.propertyId) {
+      message.pending.push("Revisa la habitación asignada y su cerradura activa.");
+      continue;
+    }
+    if (dispatch && message.pending.length) continue;
     // Include unassigned and whole-property bookings conservatively. A newer
     // occupancy invalidates cleanliness recorded for an older checkout.
     const touchesRoom: Prisma.ReservationWhereInput = {propertyId:r.propertyId, status:"ACTIVE", id:{not:r.id},
       OR:[{roomStays:{none:{}}},{roomStays:{some:{OR:[{roomId:room.id},{roomId:null}]}}}]};
     const overlap = await tx.reservation.findFirst({where:{...touchesRoom,checkIn:{lt:r.checkOut},checkOut:{gt:r.checkIn}},select:{id:true}});
-    if (overlap) continue;
+    if (overlap) {
+      message.pending.push("Hay otra reserva que podría ocupar la habitación durante esta estadía.");
+      continue;
+    }
     const previous = await tx.reservation.findMany({where:{...touchesRoom,checkOut:{lte:r.checkIn}},
       orderBy:[{checkOut:"desc"},{id:"asc"}],take:2,include:{roomStays:{where:{roomId:room.id}}}});
     const prior = previous[0];
-    if (!prior || previous[1]?.checkOut.getTime() === prior.checkOut.getTime() || prior.roomStays.length !== 1) continue;
+    if (!prior) {
+      message.pending.push("No existe una salida anterior para esta habitación. La prueba todavía requiere un registro de preparación inicial para la primera llegada.");
+      continue;
+    }
+    if (previous[1]?.checkOut.getTime() === prior.checkOut.getTime() || prior.roomStays.length !== 1) {
+      message.pending.push("No se puede identificar con certeza la última salida de esta habitación.");
+      continue;
+    }
     const clean = prior.roomStays[0]!;
     if (clean.cleanedRoomId !== room.id || clean.cleanedDeparture?.getTime() !== prior.checkOut.getTime() ||
-        !clean.cleanedByStaffId || !clean.cleanedAt || clean.cleanedAt < prior.checkOut || clean.cleanedAt > now) continue;
+        !clean.cleanedByStaffId || !clean.cleanedAt || clean.cleanedAt < prior.checkOut || clean.cleanedAt > now) {
+      message.pending.push("Falta una limpieza confirmada para la habitación después de su última salida.");
+      continue;
+    }
+    if (!readiness.ready || message.pending.length) continue;
     let delivery = stay.labDelivery;
     if (!delivery && dispatch) {
       // The lab transport confirms a non-operational credential and deposits
@@ -47,14 +77,21 @@ async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, n
     if (delivery?.roomId === room.id && delivery.lockId === room.lock.id && delivery.turnoverStayId === clean.id &&
         delivery.cleanedAt.getTime() === clean.cleanedAt.getTime() && delivery.checkIn.getTime() === r.checkIn.getTime() &&
         delivery.checkOut.getTime() === r.checkOut.getTime()) message.code = delivery.simulatedCode;
+    else message.pending.push("La habilitación de acceso del laboratorio está pendiente.");
   }
   return messages;
 }
 
 /** Re-evaluate all assignment, occupancy, registration and cleaning gates before a physical trial. */
-export async function readyTrialStay(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
+export async function trialStayPendingReason(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
   const rooms = await guestInbox(tx, reservationId, new Date(), false);
-  return rooms.some(room => room.stayId === stayId && room.code !== null);
+  const room = rooms.find(item => item.stayId === stayId);
+  if (room?.code) return null;
+  return room?.pending.join(" ") || "La reserva o su asignación requiere revisión.";
+}
+
+export async function readyTrialStay(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
+  return (await trialStayPendingReason(tx, reservationId, stayId)) === null;
 }
 
 export function readLabRoomInbox(db: PrismaClient, reservationId: string, token: string, now = new Date()) {
