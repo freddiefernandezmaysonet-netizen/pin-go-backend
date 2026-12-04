@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { evaluateGuestAccessReadiness } from "./guest-access-readiness.service";
 import { isParadorLab } from "./direct-booking-parador-lab";
 
-type RoomMessage = { stayId: string; label: string | null; code: string | null; pending: string[] };
+type RoomMessage = { stayId: string; label: string | null; code: string | null; pending: string[]; needsInitialSetup?: boolean };
 
 async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, now: Date, dispatch: boolean,
   guestToken?: string): Promise<RoomMessage[]> {
@@ -51,19 +51,27 @@ async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, n
     const previous = await tx.reservation.findMany({where:{...touchesRoom,checkOut:{lte:r.checkIn}},
       orderBy:[{checkOut:"desc"},{id:"asc"}],take:2,include:{roomStays:{where:{roomId:room.id}}}});
     const prior = previous[0];
+    let proof: { id: string; at: Date };
     if (!prior) {
-      message.pending.push("No existe una salida anterior para esta habitación. La prueba todavía requiere un registro de preparación inicial para la primera llegada.");
-      continue;
-    }
-    if (previous[1]?.checkOut.getTime() === prior.checkOut.getTime() || prior.roomStays.length !== 1) {
-      message.pending.push("No se puede identificar con certeza la última salida de esta habitación.");
-      continue;
-    }
-    const clean = prior.roomStays[0]!;
-    if (clean.cleanedRoomId !== room.id || clean.cleanedDeparture?.getTime() !== prior.checkOut.getTime() ||
-        !clean.cleanedByStaffId || !clean.cleanedAt || clean.cleanedAt < prior.checkOut || clean.cleanedAt > now) {
-      message.pending.push("Falta una limpieza confirmada para la habitación después de su última salida.");
-      continue;
+      if (stay.initialPreparedRoomId !== room.id || !stay.initialPreparedByUserId ||
+          !stay.initialPreparedAt || stay.initialPreparedAt > now) {
+        message.needsInitialSetup = readiness.ready && !message.pending.length;
+        message.pending.push("Falta confirmar que la habitación está limpia y lista para su primera llegada.");
+        continue;
+      }
+      proof = {id:"initial:"+stay.id, at:stay.initialPreparedAt};
+    } else {
+      if (previous[1]?.checkOut.getTime() === prior.checkOut.getTime() || prior.roomStays.length !== 1) {
+        message.pending.push("No se puede identificar con certeza la última salida de esta habitación.");
+        continue;
+      }
+      const clean = prior.roomStays[0]!;
+      if (clean.cleanedRoomId !== room.id || clean.cleanedDeparture?.getTime() !== prior.checkOut.getTime() ||
+          !clean.cleanedByStaffId || !clean.cleanedAt || clean.cleanedAt < prior.checkOut || clean.cleanedAt > now) {
+        message.pending.push("Falta una limpieza confirmada para la habitación después de su última salida.");
+        continue;
+      }
+      proof = {id:clean.id, at:clean.cleanedAt};
     }
     if (!readiness.ready || message.pending.length) continue;
     let delivery = stay.labDelivery;
@@ -71,11 +79,11 @@ async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, n
       // The lab transport confirms a non-operational credential and deposits
       // it in the token-scoped test inbox atomically. No provider is contacted.
       delivery = await tx.labRoomAccessDelivery.create({data:{stayId:stay.id,roomId:room.id,lockId:room.lock.id,
-        checkIn:r.checkIn,checkOut:r.checkOut,turnoverStayId:clean.id,cleanedAt:clean.cleanedAt,
+        checkIn:r.checkIn,checkOut:r.checkOut,turnoverStayId:proof.id,cleanedAt:proof.at,
         simulatedCode:"LAB-"+randomUUID(),deliveredAt:now}});
     }
-    if (delivery?.roomId === room.id && delivery.lockId === room.lock.id && delivery.turnoverStayId === clean.id &&
-        delivery.cleanedAt.getTime() === clean.cleanedAt.getTime() && delivery.checkIn.getTime() === r.checkIn.getTime() &&
+    if (delivery?.roomId === room.id && delivery.lockId === room.lock.id && delivery.turnoverStayId === proof.id &&
+        delivery.cleanedAt.getTime() === proof.at.getTime() && delivery.checkIn.getTime() === r.checkIn.getTime() &&
         delivery.checkOut.getTime() === r.checkOut.getTime()) message.code = delivery.simulatedCode;
     else message.pending.push("La habilitación de acceso del laboratorio está pendiente.");
   }
@@ -83,11 +91,15 @@ async function guestInbox(tx: Prisma.TransactionClient, reservationId: string, n
 }
 
 /** Re-evaluate all assignment, occupancy, registration and cleaning gates before a physical trial. */
-export async function trialStayPendingReason(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
+export async function trialStayReadiness(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
   const rooms = await guestInbox(tx, reservationId, new Date(), false);
   const room = rooms.find(item => item.stayId === stayId);
-  if (room?.code) return null;
-  return room?.pending.join(" ") || "La reserva o su asignación requiere revisión.";
+  const reason = room?.code ? null : room?.pending.join(" ") || "La reserva o su asignación requiere revisión.";
+  return {reason, needsInitialSetup: room?.needsInitialSetup === true};
+}
+
+export async function trialStayPendingReason(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
+  return (await trialStayReadiness(tx, reservationId, stayId)).reason;
 }
 
 export async function readyTrialStay(tx: Prisma.TransactionClient, reservationId: string, stayId: string) {
