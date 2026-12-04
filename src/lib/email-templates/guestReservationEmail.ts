@@ -10,6 +10,7 @@ export interface GuestReservationEmailInput {
   reservationNumber: string;
   guestName?: string | null;
   propertyName: string;
+  bookedRooms?: Array<{ label: string; category: string } | null>;
   language: GuestLanguage;
   checkIn: string;
   checkOut: string;
@@ -396,6 +397,12 @@ export function buildGuestReservationEmail(
                 isSpanish ? "Propiedad" : "Property",
                 propertyName
               )}
+
+              ${(input.bookedRooms ?? []).map(room => renderDetailRow(
+                isSpanish ? "Habitación" : "Room",
+                room ? `${escapeHtml(room.label)} · ${escapeHtml(room.category)}`
+                  : (isSpanish ? "Asignación pendiente" : "Assignment pending")
+              )).join("")}
 
               ${renderDetailRow(
                 isSpanish ? "Entrada" : "Check-in",
