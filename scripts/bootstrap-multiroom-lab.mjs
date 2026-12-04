@@ -54,4 +54,47 @@ try {
         rooms: { create: [{ label: "201" }] } },
     });
   });
+
+const { tsImport } = await import("tsx/esm/api");
+const { createHash } = await import("node:crypto");
+const { sendDirectBookingGuestConfirmation } = await tsImport("../src/lib/mailer.ts", import.meta.url);
+const recipient = process.env.MULTIROOM_TEST_RECIPIENT?.trim().toLowerCase();
+if (!recipient || createHash("sha256").update(recipient).digest("hex") !==
+    "0922d23954c6e412f94ea6da3c6406ab63c3862fa6142b87f1e4cbd1447a474f") {
+  throw new Error("Unexpected laboratory recipient");
+}
+const reservationNumber = "PG-2026-000001";
+const booking = await db.reservation.findFirstOrThrow({ where: {
+  reservationNumber, propertyId: "cmx6c1adl0001n418ehy0gp5g", status: "ACTIVE",
+  paymentState: "PAID", source: "DIRECT_BOOKING", guestEmail: { equals: recipient, mode: "insensitive" },
+}, select: { id: true, propertyId: true } });
+const type = "DIRECT_BOOKING_GUEST_CONFIRMATION";
+const messages = await db.messageLog.findMany({ where: { reservationId: booking.id,
+  propertyId: booking.propertyId, channel: "email", provider: "resend", communicationType: type,
+  to: { equals: recipient, mode: "insensitive" } } });
+if (messages.length !== 1) throw new Error("Expected one guest confirmation");
+const [message] = messages;
+if (message.status !== "SENT" || !message.providerMessageId) {
+  const envelope = JSON.parse(message.body);
+  const payload = envelope.retryPayload;
+  if (envelope.kind !== "PIN_GO_EMAIL_DELIVERY" || envelope.type !== type ||
+      payload?.to?.toLowerCase() !== recipient || payload.reservationNumber !== reservationNumber ||
+      !process.env.RESEND_API_KEY?.trim()) throw new Error("Invalid guest confirmation retry");
+  const claimed = await db.messageLog.updateMany({ where: { id: message.id, status: "FAILED",
+    retryCount: 0, providerMessageId: null }, data: { retryCount: { increment: 1 }, status: "RETRYING" } });
+  if (claimed.count !== 1) throw new Error("Guest confirmation already attempted");
+  try {
+    const sent = await sendDirectBookingGuestConfirmation({ ...payload, to: recipient,
+      checkIn: new Date(payload.checkIn), checkOut: new Date(payload.checkOut) });
+    if (sent?.mode !== "resend" || !sent.data?.id) throw new Error("Missing Resend acceptance");
+    await db.messageLog.update({ where: { id: message.id }, data: {
+      status: "SENT", providerMessageId: sent.data.id, error: null } });
+  } catch (error) {
+    await db.messageLog.updateMany({ where: { id: message.id, status: "RETRYING" },
+      data: { status: "FAILED", error: String(error).slice(0,500) } });
+    throw new Error("Guest confirmation retry requires review");
+  }
+}
+console.info("Guest confirmation accepted and recorded", reservationNumber);
+
 } finally { await db.$disconnect(); }
