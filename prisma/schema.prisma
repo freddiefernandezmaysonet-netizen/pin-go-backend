@@ -3923,6 +3923,8 @@ model ReservationRoomStay {
 }
 
 model PropertyRoomCategory {
+  listingPhotoUrl String?
+  listingDescription String?
   nightlyRate Decimal? @db.Decimal(10,2)
   baseType String?
   id String @id @default(cuid())
