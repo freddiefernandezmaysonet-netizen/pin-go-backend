@@ -44,12 +44,12 @@ export function buildVillaTrialRouter(db: PrismaClient) {
           source:"DIRECT_BOOKING",externalProvider:"PIN_GO_DIRECT",status:"ACTIVE",paymentState:"PAID",
           checkIn:{lte:now},checkOut:{gt:now},roomStays:{some:{roomId:first.id}}},take:2,include:{roomStays:true}});
         const booking = candidates[0];
-        if (candidates.length !== 1 || !booking || booking.roomStays.length !== 2 || !booking.roomStays.some(s=>s.roomId===second.id)) {
-          if (candidates.length) return {message:"Hay una reserva vigente, pero la asignación no identifica una única reserva con la 101 y la 102. Revisa las habitaciones en Reservaciones."} as const;
+        if (candidates.length !== 1 || !booking) {
+          if (candidates.length) return {message:"Hay varias reservas vigentes para la 101. Revisa la asignación en Reservaciones."} as const;
           const upcoming = await tx.reservation.findFirst({
             where:{propertyId:villa,guestEmail:{equals:recipient,mode:"insensitive"},source:"DIRECT_BOOKING",
               externalProvider:"PIN_GO_DIRECT",status:"ACTIVE",paymentState:"PAID",checkIn:{gt:now},
-              AND:[{roomStays:{some:{roomId:first.id}}},{roomStays:{some:{roomId:second.id}}}]},
+              roomStays:{some:{roomId:first.id}}},
             select:{checkIn:true},orderBy:{checkIn:"asc"},
           });
           if (upcoming) {
@@ -61,9 +61,11 @@ export function buildVillaTrialRouter(db: PrismaClient) {
             return {message:"La página de reserva directa de Villa Collores está pendiente de publicación en el laboratorio. Revisa la configuración de reservas directas de la organización y de la propiedad."} as const;
           if (!property.organization.stripeConnectAccountId) return {message:"Falta vincular la cuenta de Stripe Connect de prueba de la organización en Payments & Payouts."} as const;
           const bookingPath = "/book/"+encodeURIComponent(property.organization.slug)+"/"+encodeURIComponent(property.slug);
-          return {message:"Reserva dos habitaciones Double con el correo acordado y completa el Checkout de Stripe en modo de prueba. El acceso se habilita a partir del check-in, una vez completados el pre-check-in y la limpieza de la 101.", bookingPath} as const;
+          return {message:"No se encontró una reserva de prueba pagada y vigente asignada a la 101 para este huésped. Comprueba las fechas y la habitación de la reserva existente. El acceso se habilita a partir del check-in, una vez completados el pre-check-in y la limpieza de la 101.", bookingPath} as const;
         }
-        const stay = booking.roomStays.find(s=>s.roomId===first.id)!;
+        const matching = booking.roomStays.filter(s => s.roomId === first.id);
+        if (matching.length !== 1) return {message:"Revisa la asignación de la 101 en esta reserva."} as const;
+        const stay = matching[0];
         if (!await readyTrialStay(tx,booking.id,stay.id)) return {message:"La 101 todavía está pendiente. Comprueba el pre-check-in y la limpieza de la última salida de esa habitación."} as const;
         if (!process.env.RESEND_API_KEY?.startsWith("re_") || !await tx.tTLockAuth.findUnique({where:{organizationId:user.orgId},select:{organizationId:true}})) {
           return {message:"Revisa la conexión de TTLock y la clave de envío de Resend en el laboratorio."} as const;
