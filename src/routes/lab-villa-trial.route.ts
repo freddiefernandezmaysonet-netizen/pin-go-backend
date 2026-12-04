@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { Router } from "express";
 import { requireAuth } from "../middleware/requireAuth";
-import { readyTrialStay } from "../services/lab-room-access.service";
+import { trialStayPendingReason } from "../services/lab-room-access.service";
 import { activateGrant, deactivateGrant } from "../services/ttlock/ttlock.brain";
 import { decryptAccessCode } from "../services/access-code-crypto.service";
 import { sendGuestAccessPasscodeEmail } from "../lib/mailer";
@@ -66,7 +66,8 @@ export function buildVillaTrialRouter(db: PrismaClient) {
         const matching = booking.roomStays.filter(s => s.roomId === first.id);
         if (matching.length !== 1) return {message:"Revisa la asignación de la 101 en esta reserva."} as const;
         const stay = matching[0];
-        if (!await readyTrialStay(tx,booking.id,stay.id)) return {message:"La 101 todavía está pendiente. Comprueba el pre-check-in y la limpieza de la última salida de esa habitación."} as const;
+        const reason = await trialStayPendingReason(tx,booking.id,stay.id);
+        if (reason) return {message:reason} as const;
         if (!process.env.RESEND_API_KEY?.startsWith("re_") || !await tx.tTLockAuth.findUnique({where:{organizationId:user.orgId},select:{organizationId:true}})) {
           return {message:"Revisa la conexión de TTLock y la clave de envío de Resend en el laboratorio."} as const;
         }
