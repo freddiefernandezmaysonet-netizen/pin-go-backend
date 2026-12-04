@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { Router } from "express";
 import { requireAuth } from "../middleware/requireAuth";
-import { trialStayPendingReason } from "../services/lab-room-access.service";
+import { trialStayReadiness } from "../services/lab-room-access.service";
 import { activateGrant, deactivateGrant } from "../services/ttlock/ttlock.brain";
 import { decryptAccessCode } from "../services/access-code-crypto.service";
 import { sendGuestAccessPasscodeEmail } from "../lib/mailer";
@@ -24,14 +24,14 @@ export function buildVillaTrialRouter(db: PrismaClient) {
     const send = req.method === "POST";
     if (send && req.headers.origin !== origin) return res.sendStatus(403);
     if (!send && req.method !== "GET") return res.sendStatus(405);
-    function page(message: string, enable = false, bookingPath?: string) {
-      return res.type("html").send(`<!doctype html><html lang="es"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prueba de la 101</title><main style="font:18px system-ui;max-width:38rem;margin:3rem auto;padding:1rem"><h1>Villa Collores · 101</h1><p>${message}</p>${bookingPath ? `<a href="${bookingPath}">Abrir reserva de prueba de Villa Collores</a>` : ""}${enable ? '<form method="post"><button>Enviar código temporal de la 101</button></form>' : ''}</main></html>`);
+    function page(message: string, enable = false, bookingPath?: string, preparePath?: string) {
+      return res.type("html").send(`<!doctype html><html lang="es"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prueba de la 101</title><main style="font:18px system-ui;max-width:38rem;margin:3rem auto;padding:1rem"><h1>Villa Collores · 101</h1><p>${message}</p>${bookingPath ? `<a href="${bookingPath}">Abrir reserva de prueba de Villa Collores</a>` : ""}${preparePath ? `<form method="post" action="${preparePath}"><button>Confirmar que la 101 está limpia y lista</button></form>` : ""}${enable ? '<form method="post"><button>Enviar código temporal de la 101</button></form>' : ''}</main></html>`);
     }
 
     try {
       const property = await db.property.findFirst({where:{id:villa, organizationId:user.orgId,status:"ACTIVE"},include:{organization:{select:{slug:true,publicBookingEnabled:true,stripeConnectAccountId:true}}}});
       if (!property) return res.sendStatus(404);
-      const inspect = async () => db.$transaction(async tx => {
+      const inspect = async (prepare = false) => db.$transaction(async tx => {
         const now = new Date();
         const rooms = await tx.propertyRoom.findMany({where:{category:{propertyId:villa},label:{in:["101","102"]}},include:{lock:true}});
         const first = rooms.find(r => r.label === "101");
@@ -66,21 +66,34 @@ export function buildVillaTrialRouter(db: PrismaClient) {
         const matching = booking.roomStays.filter(s => s.roomId === first.id);
         if (matching.length !== 1) return {message:"Revisa la asignación de la 101 en esta reserva."} as const;
         const stay = matching[0];
-        const reason = await trialStayPendingReason(tx,booking.id,stay.id);
+        const {reason, needsInitialSetup} = await trialStayReadiness(tx,booking.id,stay.id);
+        if (needsInitialSetup) {
+          const preparePath = route+"?prepare="+encodeURIComponent(stay.id)+"&amp;room="+encodeURIComponent(first.id);
+          if (prepare && req.query.prepare === stay.id && req.query.room === first.id && user.id) {
+            await tx.reservationRoomStay.update({where:{id:stay.id},data:{
+              initialPreparedRoomId:first.id, initialPreparedByUserId:user.id, initialPreparedAt:now,
+            }});
+          }
+          return {message:reason!, preparePath} as const;
+        }
         if (reason) return {message:reason} as const;
         if (!process.env.RESEND_API_KEY?.startsWith("re_") || !await tx.tTLockAuth.findUnique({where:{organizationId:user.orgId},select:{organizationId:true}})) {
           return {message:"Revisa la conexión de TTLock y la clave de envío de Resend en el laboratorio."} as const;
         }
         return {booking, lock:first.lock, roomId:first.id} as const;
-      },{isolationLevel:"RepeatableRead"});
+      },{isolationLevel:"Serializable"});
 
       const existing = await db.accessGrant.findUnique({where:{id:trialId}});
       if (existing) {
         return page(typeof (existing.ttlockPayload as Record<string,unknown> | null)?.labEmailAcceptedId === "string" ? "Resend aceptó el correo de la 101. Comprueba la bandeja de entrada y prueba el código durante la vigencia indicada." :
           "Ya se registró un intento para esta prueba. Comprueba el resultado antes de emitir otra credencial.");
       }
+      if (send && req.query.prepare !== undefined) {
+        await inspect(true);
+        return res.redirect(303, route);
+      }
       const check = await inspect();
-      if (!check.booking) return page(check.message, false, check.bookingPath);
+      if (!check.booking) return page(check.message, false, check.bookingPath, check.preparePath);
       if (!send) return page("La 101 está lista. El código tendrá una vigencia máxima de una hora.", true);
       const now = new Date();
       const end = new Date(Math.min(check.booking.checkOut.getTime(),now.getTime()+hour));
