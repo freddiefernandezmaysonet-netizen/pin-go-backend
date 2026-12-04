@@ -195,7 +195,7 @@ dashboardReservationsRouter.get("/api/dashboard/reservations", requireAuth, asyn
     prisma.reservation.count({ where }),
     prisma.reservation.findMany({
       where,
-      orderBy,
+      orderBy: [orderBy, { id: "asc" }],
       skip,
       take: pageSize,
       select: {
