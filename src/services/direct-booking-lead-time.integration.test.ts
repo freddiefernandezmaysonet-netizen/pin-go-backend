@@ -4,7 +4,7 @@ import test from "node:test";
 import type { ChannexAriCoalescingPlan } from "../pms/outbound/channex-ari-coalescing.policy";
 import type { ChannexAriDeliveryMapping } from "../pms/outbound/channex-ari-delivery.service";
 import { readChannexAriSnapshot } from "../pms/outbound/channex-ari-snapshot.service";
-import { calculateDirectBookingPricing } from "./direct-booking-pricing.service";
+import { calculateDirectBookingPricingWithDependencies } from "./direct-booking-pricing.service";
 
 const SNAPSHOT_AT = new Date("2026-07-29T12:00:00.000Z");
 
@@ -133,9 +133,9 @@ test("preserves the local last-minute window in both the direct quote and Channe
       },
       reservation: { findMany: async () => [] },
       propertyBlockedDate: { findMany: async () => [] },
-    } as unknown as NonNullable<Parameters<typeof calculateDirectBookingPricing>[1]>["db"];
-    const quote = (value: Parameters<typeof calculateDirectBookingPricing>[0]) =>
-      calculateDirectBookingPricing(value, { db, now: () => new Date(example.now) });
+    } as unknown as NonNullable<Parameters<typeof calculateDirectBookingPricingWithDependencies>[1]>["db"];
+    const quote = (value: Parameters<typeof calculateDirectBookingPricingWithDependencies>[0]) =>
+      calculateDirectBookingPricingWithDependencies(value, { db, now: () => new Date(example.now) });
     // Dec. 6 at 21:00 Puerto Rico is already Dec. 7 in UTC.
     const pricing = await quote({
       ...input,

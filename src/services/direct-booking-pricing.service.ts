@@ -56,7 +56,11 @@ type PricingDependencies = {
   now: () => Date;
 };
 
-export async function calculateDirectBookingPricing(
+export function calculateDirectBookingPricing(input: CalculateDirectBookingPricingInput) {
+  return calculateDirectBookingPricingWithDependencies(input);
+}
+
+export async function calculateDirectBookingPricingWithDependencies(
   input: CalculateDirectBookingPricingInput,
   { db = prisma, now = () => new Date() }: Partial<PricingDependencies> = {},
 ) {
