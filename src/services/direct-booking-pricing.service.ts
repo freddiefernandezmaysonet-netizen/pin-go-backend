@@ -13,6 +13,8 @@ type CalculateDirectBookingPricingInput = {
   selectedAmenityIds?: string[];
   excludeReservationId?: string;
   includeAuditEntries?: boolean;
+  // Public booking already knows these property-local calendar days.
+  stayDateKeys?: { checkIn: string; checkOut: string };
 };
 
 function toMoney(value: unknown) {
@@ -49,15 +51,33 @@ function createPricingDecisionStep(input: {
   };
 }
 
-export async function calculateDirectBookingPricing(
-  input: CalculateDirectBookingPricingInput
+type PricingDependencies = {
+  db: Pick<PrismaClient, "property" | "reservation" | "propertyBlockedDate">;
+  now: () => Date;
+};
+
+export function calculateDirectBookingPricing(input: CalculateDirectBookingPricingInput) {
+  return calculateDirectBookingPricingWithDependencies(input);
+}
+
+export async function calculateDirectBookingPricingWithDependencies(
+  input: CalculateDirectBookingPricingInput,
+  { db = prisma, now = () => new Date() }: Partial<PricingDependencies> = {},
 ) {
+  const pricingTime = now();
+  const nightRangeStart = input.stayDateKeys
+    ? new Date(`${input.stayDateKeys.checkIn}T00:00:00.000Z`)
+    : input.checkIn;
+  const nightRangeEnd = input.stayDateKeys
+    ? new Date(`${input.stayDateKeys.checkOut}T00:00:00.000Z`)
+    : input.checkOut;
   const selectedAmenityIds = new Set(input.selectedAmenityIds ?? []);
 
-  const foundProperty = await prisma.property.findUnique({
+  const foundProperty = await db.property.findUnique({
     where: { id: input.propertyId },
     select: {
       id: true,
+      timezone: true,
       baseNightlyRate: true,
       minimumNightlyRate: true,
       maximumNightlyRate: true,
@@ -100,8 +120,8 @@ export async function calculateDirectBookingPricing(
     nightlyRates: {
   where: {
     date: {
-      gte: startOfUtcDay(input.checkIn),
-      lt: startOfUtcDay(input.checkOut),
+      gte: startOfUtcDay(nightRangeStart),
+      lt: startOfUtcDay(nightRangeEnd),
     },
   },
   
@@ -155,7 +175,7 @@ holidayPricings: {
   }
 
   const nights = Math.ceil(
-    (input.checkOut.getTime() - input.checkIn.getTime()) /
+    (nightRangeEnd.getTime() - nightRangeStart.getTime()) /
       (1000 * 60 * 60 * 24)
   );
 
@@ -163,7 +183,7 @@ holidayPricings: {
     throw new Error("Invalid number of nights");
   }
 
-const occupancyReservations = await prisma.reservation.findMany({
+const occupancyReservations = await db.reservation.findMany({
   where: {
     propertyId: input.propertyId,
     status: "ACTIVE",
@@ -183,7 +203,7 @@ const occupancyReservations = await prisma.reservation.findMany({
   },
 });
 
-const occupancyBlockedDates = await prisma.propertyBlockedDate.findMany({
+const occupancyBlockedDates = await db.propertyBlockedDate.findMany({
   where: {
     propertyId: input.propertyId,
     startDate: {
@@ -283,44 +303,48 @@ function createWeekendDecision(
   });
 }
 
-function getLeadTimeDays(date: Date) {
-  const today = startOfUtcDay(new Date());
-  const arrivalDate = startOfUtcDay(date);
+// Stay nights are UTC-encoded civil dates; only the clock is converted to local time.
+function propertyDayOrdinal(now: Date, timezone: string | null) {
+  const defaultTimezone = "America/Puerto_Rico";
+  const formatter = (timeZone: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
 
-  return Math.ceil(
-    (arrivalDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
-  );
+  let localFormatter: Intl.DateTimeFormat;
+  try {
+    localFormatter = formatter(timezone?.trim() || defaultTimezone);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    localFormatter = formatter(defaultTimezone);
+  }
+  const parts = localFormatter.formatToParts(now);
+  const part = (type: string) => Number(parts.find((value) => value.type === type)?.value);
+  return Date.UTC(part("year"), part("month") - 1, part("day"));
 }
 
-function applyLeadTimeRule(rate: number, date: Date) {
-  if (!dynamicPricingEnabled) return rate;
-  if (!leadTimePricingEnabled) return rate;
-  if (!Number.isFinite(leadTimeLastMinuteDays)) return rate;
-  if (leadTimeLastMinuteDays <= 0) return rate;
-  if (leadTimeLastMinutePercent === 0) return rate;
-
-  const daysBeforeArrival = getLeadTimeDays(date);
-
-  if (daysBeforeArrival < 0) return rate;
-  if (daysBeforeArrival > leadTimeLastMinuteDays) return rate;
-
-  return toMoney(rate * (1 + leadTimeLastMinutePercent / 100));
-}
+const leadTimeToday =
+  dynamicPricingEnabled && leadTimePricingEnabled &&
+  Number.isFinite(leadTimeLastMinuteDays) && leadTimeLastMinuteDays > 0 &&
+  leadTimeLastMinutePercent !== 0
+    ? propertyDayOrdinal(pricingTime, property.timezone)
+    : null;
 
 function createLeadTimeDecision(
   rate: number,
   date: Date
 ): PricingDecisionStep | null {
-  if (!dynamicPricingEnabled) return null;
-  if (!leadTimePricingEnabled) return null;
-  if (!Number.isFinite(leadTimeLastMinuteDays)) return null;
-  if (leadTimeLastMinuteDays <= 0) return null;
-  if (leadTimeLastMinutePercent === 0) return null;
+  if (leadTimeToday === null) return null;
 
-  const daysBeforeArrival = getLeadTimeDays(date);
+  const daysBeforeArrival =
+    (date.getTime() - leadTimeToday) / (1000 * 60 * 60 * 24);
 
-  if (daysBeforeArrival < 0) return null;
-  if (daysBeforeArrival > leadTimeLastMinuteDays) return null;
+  if (daysBeforeArrival < 0 || daysBeforeArrival >= leadTimeLastMinuteDays) {
+    return null;
+  }
 
   const newRate = toMoney(rate * (1 + leadTimeLastMinutePercent / 100));
 
@@ -606,7 +630,7 @@ function createNightlyRateRoundingDecision(
   });
 }
 
-const stayDates = buildStayDates(input.checkIn, nights);
+const stayDates = buildStayDates(nightRangeStart, nights);
 
 const nightlyRateByDate = new Map(
   property.nightlyRates.map((item) => [
