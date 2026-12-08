@@ -7,7 +7,7 @@ import { notifyHostGuestContactRecoveryRequired } from "./ota-guest-contact-reco
 function fixture(overrides: Record<string, any> = {}) {
   const updates: any[] = [], sends: any[] = [], queries: any[] = [];
   const message = { id: "msg", reservationId: "res", propertyId: "prop", organizationId: "org", to: "host@example.com" };
-  const reservation = { id: "res", reservationNumber: "PG-1", source: "Airbnb", status: "ACTIVE", checkOut: new Date("2100-01-01"), guestEmail: null, guestPhone: "+17875550100", property: { name: "Property" } };
+  const reservation = { ...pilotReservation, id: "res", reservationNumber: "PG-1", source: "Airbnb", status: "ACTIVE", checkOut: new Date("2100-01-01"), guestEmail: null, guestPhone: "+17875550100", property: { name: "Property" } };
   const db = {
     messageLog: {
       findMany: async (query: any) => { queries.push(query); return [{ ...message, ...overrides.message }]; },
@@ -28,6 +28,11 @@ function fixture(overrides: Record<string, any> = {}) {
   return { db: db as any, send: send as any, updates, sends, queries };
 }
 const options = { maxRetries: 3, batchSize: 20 };
+const pilotReservation = { propertyId: "prop", createdAt: new Date("2026-12-08T16:00:00Z") };
+test.before(() => {
+  process.env.VRBO_CONTACT_NOTICE_PILOT_PROPERTY_ID = pilotReservation.propertyId;
+  process.env.VRBO_CONTACT_NOTICE_PILOT_START_UTC = pilotReservation.createdAt.toISOString();
+});
 
 test("initial notice never falls back to other roles when no active organization admin exists", async () => {
   const queries: any[] = [];
@@ -43,6 +48,72 @@ test("initial notice never falls back to other roles when no active organization
   assert.deepEqual(await notifyHostGuestContactRecoveryRequired(db as any, { reservationId: "res", missingFields: ["EMAIL"] }),
     { sent: 0, skipped: true, reason: "NO_ACTIVE_ORG_ADMIN" });
   assert.equal(queries.length, 1);
+});
+
+test("only selected Vrbo admins receive one notice each, within the same organization", async () => {
+  const users = [
+    { role: "ADMIN", email: "team-admin@example.test", organizationId: "org", isActive: true },
+    { role: "ORG_ADMIN", email: "owner@example.test", organizationId: "org", isActive: true },
+    { role: "ADMIN", email: "elsewhere@example.test", organizationId: "other", isActive: true },
+    { role: "ADMIN", email: "inactive@example.test", organizationId: "org", isActive: false },
+    { role: "MEMBER", email: "member@example.test", organizationId: "org", isActive: true },
+    { role: "PLATFORM_ADMIN", email: "platform@example.test", organizationId: "org", isActive: true },
+  ];
+  const delivered = new Set<string>();
+  const db = {
+    $queryRaw: async () => [{ ownerId: "owner@example.test", recipientIds: ["owner@example.test", "team-admin@example.test", "elsewhere@example.test", "inactive@example.test", "member@example.test", "platform@example.test"] }],
+    reservation: { findUnique: async () => ({ ...pilotReservation, id: "res", externalProvider: "CHANNEX", source: "Vrbo", property: { organizationId: "org" } }) },
+    operationalIssue: { findUnique: async () => ({ workflowState: "ACTION_REQUIRED" }) },
+    dashboardUser: { findMany: async ({ where }: any) => users.filter((u) =>
+      where.organizationId === u.organizationId && where.isActive === u.isActive && where.role.in.includes(u.role) && where.id.in.includes(u.email))
+        .map(u => ({ ...u, id: u.email })) },
+    messageLog: { findFirst: async ({ where }: any) => delivered.has(where.to) ? { id: "sent" } : null },
+  };
+  const notice = { reservationId: "res", missingFields: ["EMAIL", "PHONE"] };
+  const dispatch = async ({ to }: any) => {
+    delivered.add(to);
+    return { ok: true as const, status: "SENT" as const, providerMessageId: "fake", error: null };
+  };
+  assert.equal((await notifyHostGuestContactRecoveryRequired(db as any, notice, dispatch)).sent, 2);
+  assert.deepEqual([...delivered].sort(), ["owner@example.test", "team-admin@example.test"]);
+  assert.equal((await notifyHostGuestContactRecoveryRequired(db as any, notice, dispatch)).sent, 0);
+});
+
+test("an unconfigured or unavailable Vrbo notice never falls back to all admins", async () => {
+  for (const offline of [false, true]) {
+    const db = {
+      reservation: { findUnique: async () => ({ ...pilotReservation, id: "r", source: "Vrbo", externalProvider: "CHANNEX", property: { organizationId: "org" } }) },
+      operationalIssue: { findUnique: async () => ({ workflowState: "ACTION_REQUIRED" }) },
+      $queryRaw: async () => { if (offline) throw new Error("unavailable"); return []; },
+      dashboardUser: { findMany: async () => assert.fail("must not broadcast") },
+    };
+    const result = await notifyHostGuestContactRecoveryRequired(db as any, { reservationId: "r", missingFields: ["EMAIL"] }, async () => assert.fail("must not send"));
+    assert.ok("reason" in result);
+    assert.equal(result.reason, offline ? "VRBO_NOTICE_SETTINGS_UNAVAILABLE" : "VRBO_NOTICE_RECIPIENTS_REQUIRED");
+  }
+});
+
+test("retry accepts a team ADMIN in the same organization", async () => {
+  const f = fixture({ reservation: { source: "Vrbo" } });
+  f.db.$queryRaw = async () => [{ ownerId: "host", recipientIds: ["host"] }];
+  f.db.dashboardUser.findMany = async ({ where }: any) =>
+    where.organizationId === "org" && where.isActive === true && where.role.in.includes("ADMIN")
+      ? [{ id: "host", email: "host@example.com", fullName: "Host" }] : [];
+  assert.deepEqual(await retryGuestContactHostNotices(f.db, options, f.send), { sent: 1, failed: 0, skipped: 0 });
+  assert.equal(f.sends[0].to, "host@example.com");
+});
+
+test("Vrbo retry never redirects a failed notice to a newly selected administrator", async () => {
+  const f = fixture({ reservation: { source: "Vrbo" } });
+  f.db.$queryRaw = async () => [{ ownerId: "owner", recipientIds: ["new"] }];
+  f.db.dashboardUser.findMany = async ({ where }: any) => [
+    { id: "owner", email: "owner@example.test", fullName: "Owner" },
+    { id: "new", email: "new@example.test", fullName: "New recipient" },
+    { id: "old", email: "host@example.com", fullName: "Original recipient" },
+  ].filter(u => where.id.in.includes(u.id));
+  assert.deepEqual(await retryGuestContactHostNotices(f.db, options, f.send), { sent: 0, failed: 0, skipped: 1 });
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.updates[0].data.error, "CONTACT_NOTICE_RECIPIENT_NO_LONGER_ELIGIBLE");
 });
 
 test("retry cannot send to another role when no active organization admin exists", async () => {
@@ -110,4 +181,12 @@ test("console fallback without provider acceptance cannot be recorded as sent", 
 test("deployed retry worker calls contact notice retries independently each tick", async () => {
   const worker = await readFile(new URL("../workers/message.retry.worker.ts", import.meta.url), "utf8");
   assert.match(worker, /await retryGuestContactHostNotices\(prisma,\s*\{\s*maxRetries: MAX_RETRIES, batchSize: BATCH_SIZE/);
+});
+
+test("old Vrbo reservations in the pilot are not resent or redirected", async () => {
+  const f = fixture({ reservation: { source: "Vrbo", createdAt: new Date(pilotReservation.createdAt.getTime()-1) } });
+  f.db.dashboardUser.findMany = async () => assert.fail("old reservations must not query recipients");
+  assert.deepEqual(await retryGuestContactHostNotices(f.db, options, f.send), { sent: 0, failed: 0, skipped: 1 });
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.updates[0].data.error, "VRBO_PILOT_BEFORE_ACTIVATION");
 });

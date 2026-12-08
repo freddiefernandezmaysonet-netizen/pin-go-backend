@@ -1,6 +1,9 @@
-import { DashboardUserRole, PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 import { sendGuestContactRecoveryHostNotice } from "../lib/mailer";
 import { sendLoggedEmail } from "./email-delivery.service";
+import { otherOtaGuestContactNoticeRecipientWhere } from "./ota-guest-contact-notice-recipients";
+import { vrboContactNoticeRecipients } from "./vrbo-contact-notice-settings.service";
+import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
 
 const TYPE = "CHANNEX_GUEST_CONTACT_RECOVERY_REQUIRED" as const;
 
@@ -14,7 +17,8 @@ function appUrl() {
 
 export async function notifyHostGuestContactRecoveryRequired(
   prisma: PrismaClient,
-  input: { reservationId: string; missingFields: string[] }
+  input: { reservationId: string; missingFields: string[] },
+  dispatch: typeof sendLoggedEmail = sendLoggedEmail
 ) {
   const reservation = await prisma.reservation.findUnique({
     where: { id: input.reservationId },
@@ -26,6 +30,7 @@ export async function notifyHostGuestContactRecoveryRequired(
       guestEmail: true,
       guestPhone: true,
       propertyId: true,
+      createdAt: true,
       property: { select: { name: true, organizationId: true } },
     },
   });
@@ -42,12 +47,23 @@ export async function notifyHostGuestContactRecoveryRequired(
   }
 
   const organizationId = reservation.property.organizationId;
-  const recipients = await prisma.dashboardUser.findMany({
-    where: { organizationId, isActive: true, role: DashboardUserRole.ORG_ADMIN },
-    select: { email: true, fullName: true },
-    orderBy: { createdAt: "asc" },
-  });
-  if (recipients.length === 0) {
+  const mode = vrboContactNoticeMode(reservation);
+  if (mode === "HISTORICAL_PILOT") {
+    return { sent: 0, skipped: true, reason: "VRBO_PILOT_BEFORE_ACTIVATION" } as const;
+  }
+  const recipients = mode === "PILOT"
+    ? await vrboContactNoticeRecipients(prisma, organizationId).catch(() => null)
+    : await prisma.dashboardUser.findMany({
+        where: otherOtaGuestContactNoticeRecipientWhere(organizationId),
+        select: { email: true, fullName: true },
+        orderBy: { createdAt: "asc" },
+      });
+  if (!recipients || recipients.length === 0) {
+    if (mode === "PILOT") {
+      const reason = recipients ? "VRBO_NOTICE_RECIPIENTS_REQUIRED" : "VRBO_NOTICE_SETTINGS_UNAVAILABLE";
+      console.warn("[VRBO_CONTACT_NOTICE_NOT_SENT]", { reservationId: reservation.id, reason });
+      return { sent: 0, skipped: true, reason } as const;
+    }
     return { sent: 0, skipped: true, reason: "NO_ACTIVE_ORG_ADMIN" } as const;
   }
 
@@ -70,7 +86,7 @@ export async function notifyHostGuestContactRecoveryRequired(
 
     const reservationNumber = reservation.reservationNumber ?? reservation.id;
     const subject = `Guest contact information required — Reservation #${reservationNumber}`;
-    const result = await sendLoggedEmail({
+    const result = await dispatch({
       prisma,
       type: TYPE,
       to,

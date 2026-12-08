@@ -1,0 +1,107 @@
+import { DashboardUserRole, Prisma, type PrismaClient } from "@prisma/client";
+
+type Db = Prisma.TransactionClient;
+const adminRoles: DashboardUserRole[] = [DashboardUserRole.ADMIN, DashboardUserRole.ORG_ADMIN];
+type Settings = { ownerId: string; recipientIds: string[] };
+export class VrboNoticeSettingsError extends Error {
+  constructor(readonly code: string, readonly status: number) { super(code); }
+}
+
+export function isVrboContactSource(source: string | null | undefined) {
+  const normalized = (source ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  return normalized === "vrbo" || normalized === "homeaway";
+}
+
+function eligibleWhere(organizationId: string) {
+  return { organizationId, isActive: true, role: { in: adminRoles } };
+}
+
+function validEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+async function eligibleUsers(db: Db, organizationId: string, ids?: string[]) {
+  if (ids?.length === 0) return [];
+  const users = await db.dashboardUser.findMany({
+    where: { ...eligibleWhere(organizationId), ...(ids ? { id: { in: ids } } : {}) },
+    orderBy: [{ fullName: "asc" }, { id: "asc" }],
+    select: { id: true, email: true, fullName: true },
+  });
+  return users.filter(u => validEmail(u.email));
+}
+
+function additionalId(config: Settings) {
+  return config.recipientIds.find(id => id !== config.ownerId);
+}
+
+async function settings(db: Db, orgId: string, lock = false) {
+  const rows = await db.$queryRaw<Settings[]>`
+    SELECT "ownerId", "recipientIds" FROM "VrboContactNoticeSettings"
+    WHERE "organizationId" = ${orgId} ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`;
+  return rows[0] ?? null;
+}
+
+export async function readVrboContactNoticeSettings(db: Db, orgId: string, actorId: string) {
+  const config = await settings(db, orgId);
+  const eligible = await eligibleUsers(db, orgId);
+  const valid = new Set(eligible.map(u => u.id));
+  const ownerReady = !!config && valid.has(config.ownerId);
+  const canEdit = ownerReady && config.ownerId === actorId;
+  const extra = ownerReady ? additionalId(config) : undefined;
+  return {
+    status: !ownerReady ? "OWNER_REQUIRED" : "READY",
+    canEdit,
+    selectedIds: canEdit && extra && valid.has(extra) ? [extra] : [],
+    eligible: canEdit ? eligible.filter(u => u.id !== config.ownerId) : [],
+  };
+}
+
+export async function designateVrboContactNoticeOwner(prisma: PrismaClient, actorId: string, orgId: string, ownerId: string) {
+  return prisma.$transaction(async db => {
+    const actor = await db.dashboardUser.findFirst({
+      where: { id: actorId, isActive: true, role: DashboardUserRole.PLATFORM_ADMIN },
+      select: { id: true },
+    });
+    if (!actor) throw new VrboNoticeSettingsError("PLATFORM_ADMIN_REQUIRED", 403);
+    if (!(await eligibleUsers(db, orgId, [ownerId])).length) {
+      throw new VrboNoticeSettingsError("OWNER_NOT_ELIGIBLE", 422);
+    }
+    // A designation or transfer is explicit. A transfer clears the optional additional recipient.
+    await db.$executeRaw`INSERT INTO "VrboContactNoticeSettings" ("organizationId", "ownerId")
+      VALUES (${orgId}, ${ownerId}) ON CONFLICT ("organizationId") DO UPDATE SET
+      "recipientIds" = CASE WHEN "VrboContactNoticeSettings"."ownerId" = EXCLUDED."ownerId"
+        THEN "VrboContactNoticeSettings"."recipientIds" ELSE ARRAY[]::TEXT[] END,
+      "ownerId" = EXCLUDED."ownerId"`;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+export async function saveVrboContactNoticeRecipients(prisma: PrismaClient, orgId: string, actorId: string, input: unknown) {
+  if (!Array.isArray(input) || input.length > 1
+      || input.some(v => typeof v !== "string" || !v.trim() || v.length > 128)) {
+    throw new VrboNoticeSettingsError("SELECT_ELIGIBLE_RECIPIENTS", 422);
+  }
+  const ids = input as string[];
+  await prisma.$transaction(async db => {
+    const config = await settings(db, orgId, true);
+    if (config?.ownerId !== actorId || !(await eligibleUsers(db, orgId, [actorId])).length) {
+      throw new VrboNoticeSettingsError("DESIGNATED_OWNER_REQUIRED", 403);
+    }
+    if (ids.includes(actorId) || (await eligibleUsers(db, orgId, ids)).length !== ids.length) {
+      throw new VrboNoticeSettingsError("RECIPIENT_NOT_ELIGIBLE", 422);
+    }
+    await db.$executeRaw`UPDATE "VrboContactNoticeSettings" SET "recipientIds" = ARRAY[${ids[0] ? Prisma.sql`${ids[0]}` : Prisma.empty}]::TEXT[]
+      WHERE "organizationId" = ${orgId} AND "ownerId" = ${actorId}`;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  return readVrboContactNoticeSettings(prisma, orgId, actorId);
+}
+
+export async function vrboContactNoticeRecipients(db: Db, orgId: string) {
+  const config = await settings(db, orgId);
+  if (!config) return [];
+  const extra = additionalId(config);
+  const users = await eligibleUsers(db, orgId, extra ? [config.ownerId, extra] : [config.ownerId]);
+  const owner = users.find(u => u.id === config.ownerId);
+  if (!owner) return [];
+  const additional = users.find(u => u.id === extra && u.email.trim().toLowerCase() !== owner.email.trim().toLowerCase());
+  return additional ? [owner, additional] : [owner];
+}
