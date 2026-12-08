@@ -42,7 +42,7 @@ export async function retryGuestContactHostNotices(
         },
         select: {
           id: true, reservationNumber: true, source: true, status: true, checkOut: true,
-          guestEmail: true, guestPhone: true, createdAt: true, propertyId: true,
+          guestEmail: true, guestPhone: true, createdAt: true, propertyId: true, externalId: true,
           property: { select: { name: true } },
         },
       });
@@ -64,6 +64,10 @@ export async function retryGuestContactHostNotices(
       }
       // Only active organization administrators may receive this notice.
       const mode = vrboContactNoticeMode(reservation);
+      if (mode === "PANEL_ONLY") {
+        await skip("VRBO_PILOT_PANEL_ONLY");
+        continue;
+      }
       if (mode === "HISTORICAL_PILOT") {
         await skip("VRBO_PILOT_BEFORE_ACTIVATION");
         continue;
