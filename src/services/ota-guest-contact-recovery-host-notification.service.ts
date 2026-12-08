@@ -31,6 +31,7 @@ export async function notifyHostGuestContactRecoveryRequired(
       guestPhone: true,
       propertyId: true,
       createdAt: true,
+      externalId: true,
       property: { select: { name: true, organizationId: true } },
     },
   });
@@ -48,6 +49,9 @@ export async function notifyHostGuestContactRecoveryRequired(
 
   const organizationId = reservation.property.organizationId;
   const mode = vrboContactNoticeMode(reservation);
+  if (mode === "PANEL_ONLY") {
+    return { sent: 0, skipped: true, reason: "VRBO_PILOT_PANEL_ONLY" } as const;
+  }
   if (mode === "HISTORICAL_PILOT") {
     return { sent: 0, skipped: true, reason: "VRBO_PILOT_BEFORE_ACTIVATION" } as const;
   }

@@ -28,10 +28,12 @@ function fixture(overrides: Record<string, any> = {}) {
   return { db: db as any, send: send as any, updates, sends, queries };
 }
 const options = { maxRetries: 3, batchSize: 20 };
-const pilotReservation = { propertyId: "prop", createdAt: new Date("2026-12-08T16:00:00Z") };
+const pilotReservation = { externalId: "verified-fixture", propertyId: "prop", createdAt: new Date("2026-12-08T16:00:00Z") };
 test.before(() => {
   process.env.VRBO_CONTACT_NOTICE_PILOT_PROPERTY_ID = pilotReservation.propertyId;
   process.env.VRBO_CONTACT_NOTICE_PILOT_START_UTC = pilotReservation.createdAt.toISOString();
+  process.env.VRBO_CONTACT_NOTICE_PILOT_MODE = "TEST_BOOKING";
+  process.env.VRBO_CONTACT_NOTICE_PILOT_TEST_BOOKING_ID = pilotReservation.externalId;
 });
 
 test("initial notice never falls back to other roles when no active organization admin exists", async () => {
