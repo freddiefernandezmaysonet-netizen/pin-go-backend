@@ -1,5 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { sendGuestContactRecoveryHostNotice } from "../lib/mailer";
+import { otherOtaGuestContactNoticeRecipientWhere } from "./ota-guest-contact-notice-recipients";
+import { vrboContactNoticeRecipients } from "./vrbo-contact-notice-settings.service";
+import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
 
 const TYPE = "CHANNEX_GUEST_CONTACT_RECOVERY_REQUIRED";
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -39,7 +42,7 @@ export async function retryGuestContactHostNotices(
         },
         select: {
           id: true, reservationNumber: true, source: true, status: true, checkOut: true,
-          guestEmail: true, guestPhone: true,
+          guestEmail: true, guestPhone: true, createdAt: true, propertyId: true,
           property: { select: { name: true } },
         },
       });
@@ -60,8 +63,15 @@ export async function retryGuestContactHostNotices(
         continue;
       }
       // Only active organization administrators may receive this notice.
-      const recipients = await prisma.dashboardUser.findMany({
-        where: { organizationId: message.organizationId, isActive: true, role: "ORG_ADMIN" },
+      const mode = vrboContactNoticeMode(reservation);
+      if (mode === "HISTORICAL_PILOT") {
+        await skip("VRBO_PILOT_BEFORE_ACTIVATION");
+        continue;
+      }
+      const recipients = mode === "PILOT"
+        ? await vrboContactNoticeRecipients(prisma, message.organizationId)
+        : await prisma.dashboardUser.findMany({
+        where: otherOtaGuestContactNoticeRecipientWhere(message.organizationId),
         select: { email: true, fullName: true },
       });
       const to = clean(message.to).toLowerCase();
