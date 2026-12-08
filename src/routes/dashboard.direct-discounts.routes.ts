@@ -29,6 +29,7 @@ for (const method of ["get", "put", "post"] as const) {
         const pricing = await calculateDiscountedDirectQuote({ propertyId: property.id,
           checkIn: fromZonedTime(`${dates.checkIn}T${property.checkInTime || "15:00"}:00`, zone),
           checkOut: fromZonedTime(`${dates.checkOut}T${property.checkOutTime || "11:00"}:00`, zone),
+          stayDateKeys: dates,
           includeAuditEntries: false,
         }, config);
         return res.json({ pricing });
