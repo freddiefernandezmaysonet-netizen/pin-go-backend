@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-// Review-only control for one exact candidate. No existing workflow calls it.
+// Review-only control for one exact candidate. No required workflow calls it.
 // A changed base or head requires a fresh review, not looser matching.
 const approved = Object.freeze({
   "repository": "freddiefernandezmaysonet-netizen/pin-go-backend",
@@ -65,8 +65,34 @@ export function verifyReviewedContents({ baseSchema, headSchema, migration }) {
   assert.equal(gitBlobId(migration), expectedBlobs.migration, "Unexpected migration SQL");
 }
 
+export function reviewedApiEvidence({ eventName, review, candidate }) {
+  assert.equal(eventName, "pull_request");
+  assert.equal(review.number, 553, "Requires the draft review PR");
+  assert.equal(review.pull_request?.draft, true, "Requires the draft review PR");
+  assert.equal(review.pull_request?.base?.repo?.full_name, approved.repository);
+  assert.equal(review.pull_request?.base?.ref, approved.baseRef);
+  assert.equal(review.pull_request?.base?.sha, approved.baseSha, "Review base moved; re-review required");
+  assert.equal(review.pull_request?.head?.repo?.full_name, approved.repository);
+  assert.equal(review.pull_request?.head?.ref, "codex/vrbo-contact-notice-scope-review-1209");
+  assert.equal(candidate.state, "open", "Reviewed candidate must be open");
+  assert.equal(candidate.draft, true, "Reviewed candidate must remain a draft");
+  return { number: candidate.number, pull_request: candidate };
+}
+
 function main() {
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  const args = process.argv.slice(2);
+  let event;
+  if (args.length) {
+    assert.equal(args.length, 2, "Expected --reviewed-pull-request and a GitHub API response");
+    assert.equal(args[0], "--reviewed-pull-request");
+    event = reviewedApiEvidence({
+      eventName: process.env.GITHUB_EVENT_NAME,
+      review: JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")),
+      candidate: JSON.parse(readFileSync(args[1], "utf8")),
+    });
+  } else {
+    event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  }
   const git = (...args) => execFileSync("git", args, { maxBuffer: 4 * 1024 * 1024 });
   // Read only pinned Git objects, never execute the branch under review.
   verifyReviewedMetadata({

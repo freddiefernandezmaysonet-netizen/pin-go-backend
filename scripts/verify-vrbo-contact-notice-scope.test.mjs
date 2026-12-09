@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gitBlobId, verifyReviewedContents, verifyReviewedMetadata } from "./verify-vrbo-contact-notice-scope.mjs";
+import { gitBlobId, reviewedApiEvidence, verifyReviewedContents, verifyReviewedMetadata } from "./verify-vrbo-contact-notice-scope.mjs";
 
 const repository = "freddiefernandezmaysonet-netizen/pin-go-backend";
 const base = "da4df14b9fa0c1cf3e692ef18b03b100058abdbf";
@@ -65,3 +65,38 @@ test("hashes exact Git blob bytes without newline normalization", () => {
 test("rejects a mismatched schema or SQL in the pinned-content check", () => {
   assert.throws(() => verifyReviewedContents({baseSchema: "", headSchema: "", migration: ""}), /baseline Prisma schema/);
 });
+
+function apiFixture() {
+  const { event, eventName } = fixture();
+  return {
+    eventName,
+    review: { number: 553, pull_request: {
+      draft: true, base: structuredClone(event.pull_request.base),
+      head: { repo: { full_name: repository }, ref: "codex/vrbo-contact-notice-scope-review-1209" },
+    } },
+    candidate: { number: 550, state: "open", draft: true, ...event.pull_request },
+  };
+}
+test("review-only workflow accepts the exact open draft and verifies its scope", () => {
+  const data = fixture();
+  data.event = reviewedApiEvidence(apiFixture());
+  assert.doesNotThrow(() => verifyReviewedMetadata(data));
+});
+for (const [name, mutate] of [
+  ["manual invocation", x => { x.eventName = "workflow_dispatch"; }],
+  ["wrong review PR", x => { x.review.number = 552; }],
+  ["non-draft review", x => { x.review.pull_request.draft = false; }],
+  ["forked review", x => { x.review.pull_request.head.repo.full_name = "fork/pin-go-backend"; }],
+  ["different review branch", x => { x.review.pull_request.head.ref = "unrelated"; }],
+  ["moved review base", x => { x.review.pull_request.base.sha = "0".repeat(40); }],
+  ["closed candidate", x => { x.candidate.state = "closed"; }],
+  ["non-draft candidate", x => { x.candidate.draft = false; }],
+  ["wrong candidate PR", x => { x.candidate.number = 549; }],
+  ["moved candidate", x => { x.candidate.head.sha = "0".repeat(40); }],
+]) {
+  test("review-only workflow rejects " + name, () => {
+    const request = apiFixture();
+    mutate(request);
+    assert.throws(() => verifyReviewedMetadata({ ...fixture(), event: reviewedApiEvidence(request) }));
+  });
+}
