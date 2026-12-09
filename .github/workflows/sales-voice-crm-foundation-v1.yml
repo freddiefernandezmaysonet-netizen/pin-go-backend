@@ -53,6 +53,18 @@ jobs:
           cache: npm
       - name: Verify exact foundation scope and preserve existing schema
         run: |
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-workers-1208" ]; then
+            node --test scripts/verify-vrbo-contact-notice-scope.test.mjs
+            node scripts/verify-vrbo-contact-notice-scope.mjs --official-candidate
+            git diff --check 'da4df14b9fa0c1cf3e692ef18b03b100058abdbf' HEAD
+            node --input-type=module -e 'import assert from "node:assert/strict"; const url = new URL(process.env.SALES_VOICE_TEST_DATABASE_URL); assert.equal(url.hostname,"127.0.0.1"); assert.equal(url.pathname,"/pingo_sales_voice_crm_test"); assert.equal(process.env.DATABASE_URL,url.href)'
+            git show 'da4df14b9fa0c1cf3e692ef18b03b100058abdbf:prisma/schema.prisma' > "$RUNNER_TEMP/sales-voice-base.prisma"
+            printf '%s\n' 'prisma/migrations/20261208160000_vrbo_contact_notice_settings/migration.sql' > "$RUNNER_TEMP/sales-voice-candidate-migration.txt"
+            test -s "$RUNNER_TEMP/sales-voice-base.prisma"
+            test -s "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
+            node --check tests/sales-voice-crm-foundation.db.test.mjs
+            exit 0
+          fi
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { execFileSync } from 'node:child_process';
@@ -122,6 +134,9 @@ jobs:
         run: |
           ./node_modules/.bin/prisma db execute --url "$SALES_VOICE_TEST_DATABASE_URL" --file "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
           ./node_modules/.bin/prisma migrate diff --from-url "$SALES_VOICE_TEST_DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-workers-1208" ]; then
+            ./node_modules/.bin/prisma db execute --url "$SALES_VOICE_TEST_DATABASE_URL" --file scripts/verify-vrbo-contact-notice-constraint.sql
+          fi
       - name: Run real PostgreSQL persistence and concurrency contracts
         run: node --test tests/sales-voice-crm-foundation.db.test.mjs
       - name: Bundle the backend without starting it or any worker

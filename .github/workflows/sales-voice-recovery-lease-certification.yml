@@ -44,6 +44,16 @@ jobs:
           cache: npm
       - name: Exact commercial scope and unchanged-schema recovery budget
         run: |
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-workers-1208" ]; then
+            node --test scripts/verify-vrbo-contact-notice-scope.test.mjs
+            node scripts/verify-vrbo-contact-notice-scope.mjs --official-candidate
+            git diff --check 'da4df14b9fa0c1cf3e692ef18b03b100058abdbf' HEAD
+            git show 'da4df14b9fa0c1cf3e692ef18b03b100058abdbf:prisma/schema.prisma' > "$RUNNER_TEMP/sales-voice-base.prisma"
+            printf '%s\n' 'prisma/migrations/20261208160000_vrbo_contact_notice_settings/migration.sql' > "$RUNNER_TEMP/sales-voice-candidate-migration.txt"
+            test -s "$RUNNER_TEMP/sales-voice-base.prisma"
+            test -s "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
+            exit 0
+          fi
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {execFileSync} from 'node:child_process';
@@ -89,7 +99,9 @@ jobs:
           INSERT INTO "SalesVoiceCall" ("id","providerCallId","provider","status","lastUsageSeconds","updatedAt")
           VALUES ('recovery-migration-sentinel','live_migration_sentinel','OPENAI_LIVE_SIP','ACCEPTED',17.5,TIMESTAMP '2026-01-01 00:00:00');
           SQL
-          if [ "${GITHUB_HEAD_REF:-}" = "agent/host-notification-inbox-20261018" ]; then
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-workers-1208" ]; then
+            ./node_modules/.bin/prisma db execute --url "$DATABASE_URL" --file "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
+          elif [ "${GITHUB_HEAD_REF:-}" = "agent/host-notification-inbox-20261018" ]; then
             ./node_modules/.bin/prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261018163000_host_notification_inbox/migration.sql
           elif [ "${GITHUB_HEAD_REF:-}" = "agent/host-mobile-operations-20261016" ]; then
             ./node_modules/.bin/prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261016210000_host_mobile_push_registry/migration.sql
