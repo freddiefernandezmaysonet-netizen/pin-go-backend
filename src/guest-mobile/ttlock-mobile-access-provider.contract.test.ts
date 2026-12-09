@@ -10,7 +10,7 @@ test("TTLock send uses organization owner token and disables remote unlock", () 
   assert.match(source, /getOrgTtlockAccessToken\(this\.prisma, this\.organizationId\)/);
   assert.match(source, /\/v3\/key\/send/);
   assert.match(source, /remoteEnable: 2/);
-  assert.match(source, /createUser: 0/);
+  assert.match(source, /createUser: 2/);
 });
 
 test("key detail uses recipient token, not owner token", () => {

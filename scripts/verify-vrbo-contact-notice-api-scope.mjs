@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+
+export const pinned = Object.freeze({
+  "r": "freddiefernandezmaysonet-netizen/pin-go-backend",
+  "h": "6a61d2dd0d72cf4d3a06bb1fd43c0f645a4a1a03",
+  "b": "773213e19e82a84595f5f9d87095e912b66a3877",
+  "branch": "codex/vrbo-contact-notice-api-1208",
+  "baseRef": "release/last-minute-window-on-fbdd6f",
+  "diff": [
+    ".github/workflows/channex-contact-notice-retry.yml",
+    "docs/vrbo-contact-notice-pilot.md",
+    "prisma/migrations/20261208160000_vrbo_contact_notice_settings/migration.sql",
+    "prisma/schema.prisma",
+    "src/routes/team.routes.ts",
+    "src/services/ota-guest-contact-notice-recipients.ts",
+    "src/services/ota-guest-contact-notice-retry.service.test.ts",
+    "src/services/ota-guest-contact-notice-retry.service.ts",
+    "src/services/ota-guest-contact-recovery-host-notification.service.ts",
+    "src/services/vrbo-contact-notice-rollout.test.ts",
+    "src/services/vrbo-contact-notice-rollout.ts",
+    "src/services/vrbo-contact-notice-settings.service.test.ts",
+    "src/services/vrbo-contact-notice-settings.service.ts"
+  ],
+  "edits": [
+    ".github/workflows/ota-airbnb-listing-discovery.yml",
+    "scripts/verify-vrbo-contact-notice-api-scope.mjs",
+    "scripts/verify-vrbo-contact-notice-api-scope.test.mjs",
+    "src/guest-mobile/ttlock-mobile-access-provider.contract.test.ts"
+  ],
+  "blobs": [
+    "225d1ebd13413622d60c4fdc49f77480fde1deb9",
+    "63c2c23da8243a98eb5db78a8b8845db0972a0ca",
+    "2937535e1e4d093c62a9e549de73b467a1822062",
+    "ada7c33fd0527c9a83226272bbb6c95acc7356f4",
+    "9e46c9807a61020de41969a92351ce00d69fbbe5"
+  ]
+});
+export function verifyApiScope({eventName,event,ancestor,parents,runtimePaths,controlPaths,tree,checkoutTree,blobs}) {
+  const pr = event?.pull_request;
+  assert.equal(eventName,'pull_request');
+  assert.equal(event?.number,549);
+  assert.equal(pr?.draft,true);
+  assert.equal(pr.base.repo.full_name,pinned.r);
+  assert.equal(pr.head.repo.full_name,pinned.r);
+  assert.equal(pr.base.ref,pinned.baseRef);
+  assert.equal(pr.head.ref,pinned.branch);
+  assert.equal(pr.base.sha,pinned.b);
+  assert.match(pr.head.sha,/^[0-9a-f]{40}$/);
+  assert.deepEqual(parents,[pinned.h]);
+  assert.equal(ancestor,pinned.b);
+  assert.match(tree,/^[0-9a-f]{40}$/);
+  assert.equal(checkoutTree,tree);
+  assert.deepEqual([...runtimePaths].sort(),pinned.diff);
+  assert.deepEqual([...controlPaths].sort(),pinned.edits);
+  assert.deepEqual(blobs,pinned.blobs);
+}
+function main() {
+  const event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
+  const sha=event?.pull_request?.head?.sha;
+  assert.match(sha ?? '',/^[0-9a-f]{40}$/);
+  const git=(...args)=>execFileSync('git',args,{encoding:'utf8',maxBuffer:4*1024*1024}).trim();
+  const paths=(from,to)=>git('diff','--name-only','--no-renames','-z',from,to).split('\0').filter(Boolean);
+  verifyApiScope({eventName:process.env.GITHUB_EVENT_NAME,event,
+    ancestor:git('merge-base',pinned.b,sha),
+    parents:git('show','-s','--format=%P',sha).split(/ +/),
+    runtimePaths:paths(pinned.b,pinned.h),controlPaths:paths(pinned.h,sha),
+    tree:git('rev-parse',sha+'^{tree}'),checkoutTree:git('rev-parse','HEAD^{tree}'),
+    blobs:[pinned.b+':prisma/schema.prisma',sha+':prisma/schema.prisma',
+      sha+':prisma/migrations/20261208160000_vrbo_contact_notice_settings/migration.sql',
+      sha+':src/guest-mobile/ttlock-mobile-access-provider.ts',sha+':src/guest-mobile/ttlock-mobile-access-provider.contract.test.ts'].map(v=>git('rev-parse',v)),
+  });
+  console.log('Reviewed API draft scope verified. All regular functional checks still run.');
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)main();
