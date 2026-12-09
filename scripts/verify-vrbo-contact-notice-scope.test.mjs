@@ -142,3 +142,37 @@ for (const [name, modify] of [
     assert.throws(() => verifyOfficialCandidate(input));
   });
 }
+
+const followUpControls = [
+  ".github/workflows/ota-initial-distribution-enablement.yml",
+  ".github/workflows/sales-voice-live-sip-mount-v1.yml",
+  "scripts/verify-vrbo-contact-notice-scope.mjs",
+  "scripts/verify-vrbo-contact-notice-scope.test.mjs"
+];
+function followUpFixture() {
+  const input = officialFixture();
+  input.reviewedParents = ["a".repeat(40)];
+  input.changedControlPaths = [...new Set([...exactControls, ...followUpControls])].reverse();
+  input.followUp = { previousParents: [candidate],
+    previousTree: "89b2b5f13eb7d4dddf5c374c1708158b494dbe19", changedPaths: [...followUpControls].reverse() };
+  return input;
+}
+test("official check accepts the two exact downstream controls on the reviewed first controls tree", () => {
+  assert.doesNotThrow(() => verifyOfficialCandidate(followUpFixture()));
+});
+for (const [name, mutate] of [
+  ["rewritten first controls tree", v => v.followUp.previousTree = "1".repeat(40)],
+  ["unpinned runtime", v => v.followUp.previousParents = ["1".repeat(40)]],
+  ["extra previous control commit", v => v.followUp.previousParents.push("1".repeat(40))],
+  ["merged follow-up", v => v.reviewedParents.push("1".repeat(40))],
+  ["extra follow-up path", v => v.followUp.changedPaths.push("src/workers/reservation.worker.ts")],
+  ["removed follow-up file", v => v.followUp.changedPaths.pop()],
+  ["modified original SQL", v => v.changedControlPaths.push("prisma/migrations/20261208160000_vrbo_contact_notice_settings/migration.sql")],
+  ["moved base", v => v.event.pull_request.base.sha = "1".repeat(40)],
+]) {
+  test("follow-up controls reject " + name, () => {
+    const v = followUpFixture();
+    mutate(v);
+    assert.throws(() => verifyOfficialCandidate(v));
+  });
+}

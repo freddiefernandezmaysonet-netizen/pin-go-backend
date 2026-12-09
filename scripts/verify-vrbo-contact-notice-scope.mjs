@@ -90,16 +90,35 @@ const reviewedControlPaths = Object.freeze([
   "scripts/verify-vrbo-contact-notice-scope.test.mjs"
 ]);
 
-export function verifyOfficialCandidate({ eventName, event, reviewedParents, reviewedMergeBase, checkoutTree, candidateTree, changedControlPaths }) {
+// This content-addressed tree is the first official-patch run (44/46), not a mutable branch.
+const firstControlsTree = "89b2b5f13eb7d4dddf5c374c1708158b494dbe19";
+const followUpControlPaths = Object.freeze([
+  ".github/workflows/ota-initial-distribution-enablement.yml",
+  ".github/workflows/sales-voice-live-sip-mount-v1.yml",
+  "scripts/verify-vrbo-contact-notice-scope.mjs",
+  "scripts/verify-vrbo-contact-notice-scope.test.mjs"
+]);
+
+export function verifyOfficialCandidate({ eventName, event, reviewedParents, reviewedMergeBase, checkoutTree, candidateTree, changedControlPaths, followUp }) {
   const pr = event?.pull_request;
   assert.match(pr?.head?.sha ?? "", /^[0-9a-f]{40}$/, "Requires exact PR head SHA");
   assert.notEqual(pr.head.sha, approved.headSha, "No controls commit present");
   assert.equal(pr.draft, true, "This policy is limited to a draft validation run");
-  assert.deepEqual(reviewedParents, [approved.headSha], "Controls must be the only direct child of the reviewed commit");
+  if (followUp) {
+    assert.equal(reviewedParents.length, 1, "Follow-up must be a single child of the previous controls");
+    assert.deepEqual(followUp.previousParents, [approved.headSha], "Previous controls must be a single child of the reviewed runtime");
+    assert.equal(followUp.previousTree, firstControlsTree, "Previous controls tree was not the one already reviewed");
+    assert.deepEqual([...followUp.changedPaths].sort(), [...followUpControlPaths], "Unexpected path in the follow-up controls commit");
+  } else {
+    assert.deepEqual(reviewedParents, [approved.headSha], "First controls must be the only direct child of the reviewed commit");
+  }
   assert.equal(reviewedMergeBase, approved.baseSha, "Candidate no longer uses the reviewed base");
   assert.match(candidateTree ?? "", /^[0-9a-f]{40}$/);
   assert.equal(checkoutTree, candidateTree, "Test checkout is not the exact candidate tree");
-  assert.deepEqual([...changedControlPaths].sort(), [...reviewedControlPaths], "Unexpected change beyond the seven reviewed control files");
+  const expectedControlPaths = followUp
+    ? [...new Set([...reviewedControlPaths, ...followUpControlPaths])].sort()
+    : [...reviewedControlPaths];
+  assert.deepEqual([...changedControlPaths].sort(), expectedControlPaths, "Unexpected change beyond the reviewed control files");
   assert.equal(eventName, "pull_request", "Requires a pull request event");
   assert.equal(event?.number, approved.number, "Only the reviewed PR");
   assert.equal(pr.base?.repo?.full_name, approved.repository, "Wrong base repository");
@@ -118,9 +137,16 @@ function officialMain() {
   const gitText = (...args) => git(...args).toString().trim();
   const changed = (from, to) => git("diff", "--name-only", "--no-renames", "-z", from, to)
     .toString().split("\0").filter(Boolean);
+  const parents = (sha) => gitText("show", "-s", "--format=%P", sha).split(/ +/);
+  const reviewedParents = parents(candidateSha);
+  const [parent] = reviewedParents;
+  const followUp = reviewedParents.length === 1 && parent !== approved.headSha ? {
+    previousParents: parents(parent),
+    previousTree: gitText("rev-parse", parent + "^{tree}"),
+    changedPaths: changed(parent, candidateSha),
+  } : undefined;
   verifyOfficialCandidate({
-    eventName, event,
-    reviewedParents: gitText("show", "-s", "--format=%P", candidateSha).split(/ +/),
+    eventName, event, reviewedParents, followUp,
     reviewedMergeBase: gitText("merge-base", approved.baseSha, candidateSha),
     checkoutTree: gitText("rev-parse", "HEAD^{tree}"),
     candidateTree: gitText("rev-parse", candidateSha + "^{tree}"),
@@ -138,7 +164,7 @@ function officialMain() {
     headSchema: git("show", candidateSha + ":" + schemaPath),
     migration: git("show", candidateSha + ":" + migrationPath),
   });
-  console.log("Exactly the reviewed Vrbo runtime plus the scoped controls commit. Continue with all normal functional suites.");
+  console.log("Exactly the reviewed Vrbo runtime plus the scoped controls commits. Continue with all normal functional suites.");
 }
 
 function main() {
