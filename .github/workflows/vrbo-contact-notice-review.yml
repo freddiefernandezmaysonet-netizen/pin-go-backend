@@ -1,0 +1,409 @@
+name: Vrbo contact notice rehearsal (not a release gate)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/vrbo-contact-notice-review.yml'
+      - 'scripts/verify-vrbo-contact-notice-scope.mjs'
+      - 'scripts/verify-vrbo-contact-notice-scope.test.mjs'
+      - 'scripts/verify-vrbo-contact-notice-constraint.sql'
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: da4df14b9fa0c1cf3e692ef18b03b100058abdbf
+  CANDIDATE_SHA: ad986c9c47584ae30b6c26fef7fcdf697a9e657a
+
+jobs:
+  scope:
+    name: Validate exact candidate against the reviewed scope
+    if: >-
+      github.repository == 'freddiefernandezmaysonet-netizen/pin-go-backend' &&
+      github.event.number == 553 &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/vrbo-contact-notice-scope-review-1209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout the review code only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          path: review
+      - name: Checkout reviewed candidate, not a moving branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test the scope verifier
+        run: node --test review/scripts/verify-vrbo-contact-notice-scope.test.mjs
+      - name: Fetch live PR metadata (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/550" > "$RUNNER_TEMP/vrbo-reviewed-pr.json"
+      - name: Match live PR metadata, Git ancestry, changed paths and blob hashes
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          node ../review/scripts/verify-vrbo-contact-notice-scope.mjs --reviewed-pull-request "$RUNNER_TEMP/vrbo-reviewed-pr.json"
+          git diff --check "$BASE_SHA" HEAD
+
+  airbnb-regression:
+    name: Airbnb and frozen Channex regression rehearsal
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: postgresql://user:pass@localhost:5432/pingo_test
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify this job uses the exact tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Generate and validate Prisma client
+        run: |
+          npx prisma generate
+          npx prisma validate --schema ./prisma/schema.prisma
+
+      - name: Verify no changes in certified Channex transports or workers
+        run: |
+          git diff --exit-code "$BASE_SHA" HEAD -- src/pms src/workers \
+            src/distribution/channex-readonly.http-transport.ts \
+            src/distribution/channex-white-label.http-transport.ts
+      - name: Verify certified Channex core fingerprint
+        run: npm run test:channex-certified-core-freeze
+
+      - name: Type-check coordinated lifecycle, readiness and activation boundaries
+        run: |
+          npx tsc -p tsconfig.ota-connection-reconciliation-e1.json --noEmit
+          npx tsc -p tsconfig.ota-connection-reconciliation-e2.json --noEmit
+          ./node_modules/.bin/tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution Bundler --types node --skipLibCheck \
+            src/distribution/airbnb-host-activation.http-transport.ts \
+            src/distribution/airbnb-host-activation.service.ts
+
+      - name: Run coordinated lifecycle, readiness and activation certification
+        run: |
+          node --import tsx --test \
+            src/distribution/channex-channel-identity.test.ts \
+            src/distribution/channex-channel-lifecycle.evidence.test.ts \
+            src/distribution/channex-airbnb-transport-readiness.policy.test.ts \
+            src/distribution/channex-canonical-readiness.service.test.ts \
+            src/distribution/airbnb-host-activation.service.test.ts \
+            src/distribution/ota-connection-center.runtime-composition.test.ts
+
+      - name: Prove listing-discovery sub-scope remains read-only
+        shell: bash
+        run: |
+          ! grep -R -E '/mappings|/activate|load_future_reservations|check_readiness' \
+            src/distribution/airbnb-host-self-service.listings.http-transport.ts \
+            src/distribution/airbnb-host-self-service.listings.service.ts \
+            src/distribution/airbnb-property-auto-matching.ts
+          grep -F '/action/listings' src/distribution/airbnb-host-self-service.listings.http-transport.ts
+          grep -F '/action/listing_details' src/distribution/airbnb-host-self-service.listings.http-transport.ts
+          grep -F 'person_capacity' src/distribution/airbnb-host-self-service.listings.service.ts
+          grep -F 'zipcode' src/distribution/airbnb-host-self-service.listings.service.ts
+          grep -F 'postalCode' prisma/schema.prisma
+
+      - name: Type-check isolated listing and matching modules
+        run: |
+          ./node_modules/.bin/tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --types node \
+            src/distribution/airbnb-host-self-service.listings.http-transport.ts \
+            src/distribution/airbnb-property-auto-matching.ts \
+            src/distribution/airbnb-host-self-service.listings.service.ts
+
+      - name: Run V1.1 and retained Airbnb regressions
+        run: |
+          node --import tsx --test \
+            src/distribution/airbnb-property-auto-matching.test.ts \
+            src/distribution/channex-airbnb-listings.transport.test.ts \
+            src/distribution/airbnb-host-self-service.listings.service.test.ts \
+            src/routes/dashboard.airbnb-host-self-service.listings.route.test.ts \
+            src/distribution/airbnb-host-self-service.service.test.ts \
+            src/distribution/airbnb-host-self-service.callback-verifier.test.ts \
+            src/distribution/airbnb-host-self-service.callback-persistence.test.ts
+
+  sales-crm-migration:
+    name: Sales CRM and Vrbo migration rehearsal
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_sales_voice_crm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_sales_voice_crm_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_sales_voice_crm_test
+      SALES_VOICE_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_sales_voice_crm_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify this job uses the exact tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare the pinned baseline and select only reviewed Vrbo SQL
+        run: |
+          git show "$BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/sales-voice-base.prisma"
+          printf '%s\n' 'prisma/migrations/20261208160000_vrbo_contact_notice_settings/migration.sql' > "$RUNNER_TEMP/sales-voice-candidate-migration.txt"
+          test -s "$RUNNER_TEMP/sales-voice-base.prisma"
+          test -s "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
+      - name: Install locked dependencies without application lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate schema and generate the pinned Prisma client
+        run: |
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+      - name: Build baseline schema in disposable PostgreSQL only
+        run: |
+          ./node_modules/.bin/prisma db push --schema "$RUNNER_TEMP/sales-voice-base.prisma" --skip-generate
+          cat > "$RUNNER_TEMP/sales-voice-baseline.sql" <<'SQL'
+          INSERT INTO "Organization" ("id", "name", "createdAt", "updatedAt")
+          VALUES ('sales-voice-baseline-sentinel', 'Sales voice baseline - do not change',
+                  TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00');
+          SQL
+          ./node_modules/.bin/prisma db execute --url "$SALES_VOICE_TEST_DATABASE_URL" --file "$RUNNER_TEMP/sales-voice-baseline.sql"
+      - name: Apply the actual candidate SQL migration and verify full schema parity
+        run: |
+          ./node_modules/.bin/prisma db execute --url "$SALES_VOICE_TEST_DATABASE_URL" --file "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
+          ./node_modules/.bin/prisma migrate diff --from-url "$SALES_VOICE_TEST_DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+      - name: Checkout the review SQL fixture separately
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          path: .vrbo-review
+      - name: Prove the recipient constraint in PostgreSQL
+        run: ./node_modules/.bin/prisma db execute --url "$SALES_VOICE_TEST_DATABASE_URL" --file .vrbo-review/scripts/verify-vrbo-contact-notice-constraint.sql
+      - name: Run real PostgreSQL persistence and concurrency contracts
+        run: node --test tests/sales-voice-crm-foundation.db.test.mjs
+      - name: Bundle the backend without starting it or any worker
+        run: |
+          node --input-type=module <<'NODE'
+          import { build } from 'esbuild';
+          await build({ entryPoints: ['src/server.ts'], bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: `${process.env.RUNNER_TEMP}/sales-voice-server.mjs` });
+          NODE
+
+  sales-recovery-migration:
+    name: Sales recovery and Vrbo migration rehearsal
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_sales_watchdog_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_sales_watchdog_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_sales_watchdog_test
+      SALES_WATCHDOG_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_sales_watchdog_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify this job uses the exact tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare the pinned baseline and select only reviewed Vrbo SQL
+        run: |
+          git show "$BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/sales-voice-base.prisma"
+          printf '%s\n' 'prisma/migrations/20261208160000_vrbo_contact_notice_settings/migration.sql' > "$RUNNER_TEMP/sales-voice-candidate-migration.txt"
+          test -s "$RUNNER_TEMP/sales-voice-base.prisma"
+          test -s "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
+      - name: Install and generate Prisma
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+      - name: Apply actual migration to populated baseline and verify schema parity
+        run: |
+          ./node_modules/.bin/prisma db push --schema "$RUNNER_TEMP/sales-voice-base.prisma" --skip-generate
+          ./node_modules/.bin/prisma db execute --url "$DATABASE_URL" --stdin <<'SQL'
+          INSERT INTO "SalesVoiceCall" ("id","providerCallId","provider","status","lastUsageSeconds","updatedAt")
+          VALUES ('recovery-migration-sentinel','live_migration_sentinel','OPENAI_LIVE_SIP','ACCEPTED',17.5,TIMESTAMP '2026-01-01 00:00:00');
+          SQL
+          ./node_modules/.bin/prisma db execute --url "$DATABASE_URL" --file "$(cat "$RUNNER_TEMP/sales-voice-candidate-migration.txt")"
+          ./node_modules/.bin/prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {PrismaClient} from '@prisma/client';
+          const db=new PrismaClient();
+          try {
+            const row=await db.salesVoiceCall.findUniqueOrThrow({where:{id:'recovery-migration-sentinel'}});
+            assert.equal(row.status,'ACCEPTED');
+            assert.equal(row.lastUsageSeconds,17.5);
+            assert.equal(row.updatedAt.toISOString(),'2026-01-01T00:00:00.000Z');
+            assert.equal(row.recoveryLeaseOwner,null);
+            assert.equal(row.recoveryLeaseUntil,null);
+            assert.equal(row.recoveryLeaseEpoch,0);
+          } finally { await db.$disconnect(); }
+          NODE
+      - name: Typecheck and test lease fencing against disposable PostgreSQL
+        run: |
+          ./node_modules/.bin/tsc --noEmit --skipLibCheck --target es2022 --module nodenext --moduleResolution nodenext --esModuleInterop \
+            src/services/sales-voice-recovery-lease.service.ts \
+            src/services/sales-voice-recovery-lease.service.test.ts
+          node --import tsx --test src/services/sales-voice-recovery-lease.service.test.ts
+
+  sales-integration:
+    name: Sales integration rehearsal
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify this job uses the exact tested commit
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned dependencies and generate Prisma client
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ls ws --depth=0
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+      - name: Typecheck the integrated sales voice code
+        run: |
+          ./node_modules/.bin/tsc --noEmit --skipLibCheck --target es2022 --module nodenext --moduleResolution nodenext --esModuleInterop \
+            src/services/sales-voice-*.ts src/workers/sales-voice-*.ts
+      - name: Bundle backend, do not run it
+        run: |
+          node --input-type=module <<'NODE'
+          import {build} from 'esbuild';
+          await build({entryPoints:['src/server.ts'],bundle:true,platform:'node',
+            format:'esm',packages:'external',outfile:'/tmp/main-sales-candidate.mjs'});
+          NODE
+      - name: Set up seven isolated disposable databases
+        run: |
+          set -euo pipefail
+          for database in \
+            pingo_sales_voice_crm_test \
+            pingo_sales_voice_service_test \
+            pingo_sales_sip_test \
+            pingo_sales_live_sip_test \
+            pingo_sales_admission_test \
+            pingo_sales_watchdog_test \
+            pingo_sales_sideband_test
+          do
+            psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $database"
+            DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/$database" \
+              ./node_modules/.bin/prisma db push --skip-generate
+          done
+          psql -h 127.0.0.1 -U postgres -d pingo_sales_voice_crm_test -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO "Organization"("id","name","createdAt","updatedAt")
+          VALUES ('sales-voice-baseline-sentinel','Sales voice baseline - do not change',
+            TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00');
+          SQL
+      - name: Run all PostgreSQL-backed sales suites, including proactive greeting, private production profile and scheduled safety
+        run: |
+          set -euo pipefail
+          run_suite() {
+            local database="$1" variable="$2" test_file="$3"
+            export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/$database"
+            export "$variable=$DATABASE_URL"
+            node --import tsx --test "$test_file"
+          }
+          run_suite pingo_sales_voice_crm_test SALES_VOICE_TEST_DATABASE_URL tests/sales-voice-crm-foundation.db.test.mjs
+          run_suite pingo_sales_voice_service_test SALES_VOICE_SERVICE_TEST_DATABASE_URL src/services/sales-voice-commercial.service.test.ts
+          run_suite pingo_sales_sip_test SALES_SIP_TEST_DATABASE_URL src/services/sales-voice-sip-ingress.service.test.ts
+          run_suite pingo_sales_live_sip_test SALES_LIVE_SIP_TEST_DATABASE_URL src/services/sales-voice-live-sip-auth.service.test.ts
+          run_suite pingo_sales_admission_test SALES_VOICE_ADMISSION_TEST_DATABASE_URL src/services/sales-voice-live-admission.service.test.ts
+          run_suite pingo_sales_admission_test SALES_VOICE_ADMISSION_TEST_DATABASE_URL src/services/sales-voice-live-ingress-admission.service.test.ts
+          run_suite pingo_sales_admission_test SALES_VOICE_ADMISSION_TEST_DATABASE_URL src/services/sales-voice-live-session-coordinator.service.test.ts
+          run_suite pingo_sales_admission_test SALES_VOICE_ADMISSION_TEST_DATABASE_URL src/services/sales-voice-runtime-composition.service.test.ts
+          run_suite pingo_sales_watchdog_test SALES_WATCHDOG_TEST_DATABASE_URL src/services/sales-voice-recovery-lease.service.test.ts
+          run_suite pingo_sales_watchdog_test SALES_WATCHDOG_TEST_DATABASE_URL src/services/sales-voice-recovery-classifier.service.test.ts
+          run_suite pingo_sales_watchdog_test SALES_WATCHDOG_TEST_DATABASE_URL src/services/sales-voice-live-watchdog.service.test.ts
+          run_suite pingo_sales_sideband_test SALES_SIDEBAND_TEST_DATABASE_URL src/services/sales-voice-sideband-supervisor.service.test.ts
+          run_suite pingo_sales_sideband_test SALES_SIDEBAND_TEST_DATABASE_URL src/services/sales-voice-recovery-observation.service.test.ts
+          run_suite pingo_sales_sideband_test SALES_SIDEBAND_TEST_DATABASE_URL src/services/sales-voice-recovery-supervisor.service.test.ts
+          run_suite pingo_sales_sideband_test SALES_SIDEBAND_TEST_DATABASE_URL src/services/sales-voice-safety-controller.service.test.ts
+          run_suite pingo_sales_watchdog_test SALES_WATCHDOG_TEST_DATABASE_URL src/services/sales-voice-recovery-cycle.service.test.ts
+          run_suite pingo_sales_watchdog_test SALES_WATCHDOG_TEST_DATABASE_URL src/services/sales-voice-recovery-budget.service.test.ts
+      - name: Run product knowledge, worker and local loopback transport tests
+        run: |
+          node --import tsx --test src/services/sales-voice-farewell.service.test.ts
+          node --import tsx --test src/services/sales-voice-tool-executor.service.test.ts src/services/sales-voice-tool-loop.service.test.ts
+          node --import tsx --test src/services/sales-voice-conversation-diagnostics.service.test.ts
+          node --import tsx --test src/services/sales-voice-ingress-diagnostics.service.test.ts
+          node --import tsx --test src/services/sales-voice-addon-pricing.service.test.ts
+          node --import tsx --test src/services/sales-voice-pricing.service.test.ts
+          node --import tsx --test src/services/sales-voice-product-knowledge.service.test.ts
+          node --import tsx --test src/workers/sales-voice-live-watchdog.worker.test.ts
+          node --import tsx --test src/services/sales-voice-sideband-ws-transport.service.test.ts
+          node --import tsx --test src/services/sales-voice-runtime-boot.service.test.ts
+          node --import tsx --test src/services/sales-voice-reconciliation-decisions.service.test.ts
+      - name: Verify signed mounted Live webhook with real local HTTP
+        run: node --import tsx --test src/services/sales-voice-live-sip-mount.service.test.ts
