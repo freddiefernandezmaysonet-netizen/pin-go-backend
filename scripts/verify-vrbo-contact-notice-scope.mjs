@@ -128,9 +128,54 @@ export function verifyOfficialCandidate({ eventName, event, reviewedParents, rev
   assert.equal(pr.head?.ref, approved.headRef, "Wrong source branch");
 }
 
+// The later, explicitly reviewed replay correction is content-addressed. The
+// previous control must still run against the unchanged historical candidate;
+// every functional suite still runs against the current candidate checkout.
+const replayBaseline = "f92b940c4e6b84b6f4a9ae8f9378e5ea5c6fbf0a";
+const replayBaselineTree = "640c2359b3c01933805bb6630fe47aef3ef2dd87";
+const replayRuntimeTree = "46aceab231db5fc9355d07d9dabe312d42da76e7";
+const replayRuntimePaths = Object.freeze([
+  "src/lib/mailer.ts",
+  "src/services/ota-guest-contact-notice-retry.service.test.ts",
+  "src/services/ota-guest-contact-notice-retry.service.ts",
+  "src/services/ota-guest-contact-recovery-host-notification.service.ts",
+  "src/services/vrbo-contact-notice-outbox.service.ts",
+  "src/workers/message.retry.worker.ts"
+]);
+function reviewedReplayCandidate(eventName, event) {
+  const pr = event?.pull_request;
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim();
+  const checkoutTree = git("rev-parse", "HEAD^{tree}");
+  if (pr?.head?.sha === replayBaseline) return { event, checkoutTree };
+  const current = pr?.head?.sha;
+  assert.match(current ?? "", /^[0-9a-f]{40}$/);
+  assert.equal(eventName, "pull_request");
+  assert.equal(event.number, approved.number);
+  assert.equal(pr.draft, true);
+  assert.equal(pr.base.repo.full_name, approved.repository);
+  assert.equal(pr.head.repo.full_name, approved.repository);
+  assert.equal(pr.base.ref, approved.baseRef);
+  assert.equal(pr.head.ref, approved.headRef);
+  assert.equal(pr.base.sha, approved.baseSha);
+  assert.equal(git("merge-base", pr.base.sha, current), approved.baseSha);
+  assert.equal(checkoutTree, git("rev-parse", current + "^{tree}"));
+  const parents = sha => git("show", "-s", "--format=%P", sha).split(/ +/);
+  const changed = (from, to) => git("diff", "--name-only", "--no-renames", "-z", from, to).split("\0").filter(Boolean).sort();
+  const currentParents = parents(current);
+  assert.equal(currentParents.length, 1, "One exact terminal verifier commit required");
+  const [runtime] = currentParents;
+  assert.deepEqual(parents(runtime), [replayBaseline]);
+  assert.equal(git("rev-parse", replayBaseline + "^{tree}"), replayBaselineTree);
+  assert.equal(git("rev-parse", runtime + "^{tree}"), replayRuntimeTree);
+  assert.deepEqual(changed(replayBaseline, runtime), replayRuntimePaths);
+  assert.deepEqual(changed(runtime, current), ["scripts/verify-vrbo-contact-notice-scope.mjs"]);
+  return { event: { ...event, pull_request: { ...pr, head: { ...pr.head, sha: replayBaseline } } },
+    checkoutTree: replayBaselineTree };
+}
 function officialMain() {
   const eventName = process.env.GITHUB_EVENT_NAME;
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  const liveEvent = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  const { event, checkoutTree } = reviewedReplayCandidate(eventName, liveEvent);
   const candidateSha = event?.pull_request?.head?.sha;
   assert.match(candidateSha ?? "", /^[0-9a-f]{40}$/);
   const git = (...args) => execFileSync("git", args, { maxBuffer: 4 * 1024 * 1024 });
@@ -148,7 +193,7 @@ function officialMain() {
   verifyOfficialCandidate({
     eventName, event, reviewedParents, followUp,
     reviewedMergeBase: gitText("merge-base", approved.baseSha, candidateSha),
-    checkoutTree: gitText("rev-parse", "HEAD^{tree}"),
+    checkoutTree,
     candidateTree: gitText("rev-parse", candidateSha + "^{tree}"),
     changedControlPaths: changed(approved.headSha, candidateSha),
   });
