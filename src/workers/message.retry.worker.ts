@@ -33,7 +33,6 @@ import {
 import { reconcileDamageCaseMissionControl } from "../services/damage-case-mission-control-reconciliation.service";
 import { isDamageCaseAfterCheckout } from "../services/damage-case-checkout.policy.js";
 import { processGuestIncidentNotices } from "../pin-ai/guest/guest-incident-notification.service.js";
-import { retryVrboPilotContactNotices } from "../services/vrbo-contact-notice-outbox.service";
 import { retryGuestContactHostNotices } from "../services/ota-guest-contact-notice-retry.service";
 import { processOperationalEmailOutbox } from "../services/durable-operational-email.service.js";
 import { processCleaningHostAttentionNotices } from "../services/cleaning-followup-host-delivery.service.js";
@@ -1706,12 +1705,6 @@ async function tick() {
       }
     } catch (e) {
       errLog("Channex contact host notice retries crashed", { err: toErrString(e) });
-    }
-
-    try {
-      await retryVrboPilotContactNotices(prisma, BATCH_SIZE);
-    } catch (e) {
-      errLog("Vrbo pilot contact notice outbox crashed", { err: toErrString(e) });
     }
 
     try {
