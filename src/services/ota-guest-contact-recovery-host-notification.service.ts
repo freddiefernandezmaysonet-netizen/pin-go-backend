@@ -1,9 +1,11 @@
 import { PrismaClient } from "@prisma/client";
-import { sendGuestContactRecoveryHostNotice } from "../lib/mailer";
+import { buildGuestContactRecoveryHostNotice, sendGuestContactRecoveryHostNotice } from "../lib/mailer";
 import { sendLoggedEmail } from "./email-delivery.service";
 import { otherOtaGuestContactNoticeRecipientWhere } from "./ota-guest-contact-notice-recipients";
 import { vrboContactNoticeRecipients } from "./vrbo-contact-notice-settings.service";
 import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
+
+import { enqueueVrboPilotContactNotice } from "./vrbo-contact-notice-outbox.service";
 
 const TYPE = "CHANNEX_GUEST_CONTACT_RECOVERY_REQUIRED" as const;
 
@@ -18,7 +20,8 @@ function appUrl() {
 export async function notifyHostGuestContactRecoveryRequired(
   prisma: PrismaClient,
   input: { reservationId: string; missingFields: string[] },
-  dispatch: typeof sendLoggedEmail = sendLoggedEmail
+  dispatch: typeof sendLoggedEmail = sendLoggedEmail,
+  enqueuePilot: typeof enqueueVrboPilotContactNotice = enqueueVrboPilotContactNotice
 ) {
   const reservation = await prisma.reservation.findUnique({
     where: { id: input.reservationId },
@@ -55,21 +58,51 @@ export async function notifyHostGuestContactRecoveryRequired(
   if (mode === "HISTORICAL_PILOT") {
     return { sent: 0, skipped: true, reason: "VRBO_PILOT_BEFORE_ACTIVATION" } as const;
   }
-  const recipients = mode === "PILOT"
-    ? await vrboContactNoticeRecipients(prisma, organizationId).catch(() => null)
-    : await prisma.dashboardUser.findMany({
-        where: otherOtaGuestContactNoticeRecipientWhere(organizationId),
-        select: { email: true, fullName: true },
-        orderBy: { createdAt: "asc" },
-      });
-  if (!recipients || recipients.length === 0) {
-    if (mode === "PILOT") {
-      const reason = recipients ? "VRBO_NOTICE_RECIPIENTS_REQUIRED" : "VRBO_NOTICE_SETTINGS_UNAVAILABLE";
+  const pilotRecipients = mode === "PILOT"
+    ? await vrboContactNoticeRecipients(prisma, organizationId).catch(() => null) : null;
+  const noticeInput = (to: string, fullName: string | null) => ({
+    to, hostName: fullName,
+    reservationNumber: reservation.reservationNumber ?? reservation.id,
+    propertyName: reservation.property.name,
+    sourceName: clean(reservation.source) || "OTA",
+    missingFields: input.missingFields,
+    reservationDetailUrl: `${appUrl()}/reservations/${encodeURIComponent(reservation.id)}`,
+    idempotencyKey: `guest-contact-recovery:${reservation.id}:${to}`,
+  });
+  if (mode === "PILOT") {
+    if (!pilotRecipients?.length) {
+      const reason = pilotRecipients ? "VRBO_NOTICE_RECIPIENTS_REQUIRED" : "VRBO_NOTICE_SETTINGS_UNAVAILABLE";
       console.warn("[VRBO_CONTACT_NOTICE_NOT_SENT]", { reservationId: reservation.id, reason });
       return { sent: 0, skipped: true, reason } as const;
     }
-    return { sent: 0, skipped: true, reason: "NO_ACTIVE_ORG_ADMIN" } as const;
+    const baseUrl = clean(process.env.APP_URL);
+    let dashboard: URL;
+    try {
+      dashboard = new URL(baseUrl);
+      if (dashboard.protocol !== "https:" || dashboard.username || dashboard.password ||
+          dashboard.pathname !== "/" || dashboard.search || dashboard.hash) throw Error();
+    } catch {
+      const reason = "VRBO_NOTICE_DASHBOARD_ORIGIN_INVALID";
+      console.warn("[VRBO_CONTACT_NOTICE_NOT_SENT]", { reservationId: reservation.id, reason });
+      return { sent: 0, skipped: true, reason } as const;
+    }
+    let sent = 0;
+    for (const recipient of pilotRecipients) {
+      const to = clean(recipient.email).toLowerCase();
+      if (!to) continue;
+      const payload = buildGuestContactRecoveryHostNotice({ ...noticeInput(to, recipient.fullName),
+        reservationDetailUrl: `${dashboard.origin}/reservations/${encodeURIComponent(reservation.id)}` });
+      if (await enqueuePilot(prisma, { reservationId: reservation.id, propertyId: reservation.propertyId,
+        organizationId }, recipient.id, payload)) sent += 1;
+    }
+    return { sent, skipped: false } as const;
   }
+  const recipients = await prisma.dashboardUser.findMany({
+    where: otherOtaGuestContactNoticeRecipientWhere(organizationId),
+    select: { email: true, fullName: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!recipients.length) return { sent: 0, skipped: true, reason: "NO_ACTIVE_ORG_ADMIN" } as const;
 
   let sent = 0;
   for (const recipient of recipients) {
@@ -102,16 +135,7 @@ export async function notifyHostGuestContactRecoveryRequired(
         reservationNumber,
         missingFields: input.missingFields,
       },
-      send: () => sendGuestContactRecoveryHostNotice({
-        to,
-        hostName: recipient.fullName,
-        reservationNumber,
-        propertyName: reservation.property.name,
-        sourceName: clean(reservation.source) || "OTA",
-        missingFields: input.missingFields,
-        reservationDetailUrl: `${appUrl()}/reservations/${encodeURIComponent(reservation.id)}`,
-        idempotencyKey: `guest-contact-recovery:${reservation.id}:${to}`,
-      }),
+      send: () => sendGuestContactRecoveryHostNotice(noticeInput(to, recipient.fullName)),
     });
     if (result.ok) sent += 1;
   }
