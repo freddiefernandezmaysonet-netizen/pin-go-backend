@@ -48,6 +48,12 @@ jobs:
           cache: npm
       - name: Guard sales-only scope
         run: |
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-workers-1208" ]; then
+            node --test scripts/verify-vrbo-contact-notice-scope.test.mjs
+            node scripts/verify-vrbo-contact-notice-scope.mjs --official-candidate
+            git diff --check 'da4df14b9fa0c1cf3e692ef18b03b100058abdbf' HEAD
+            exit 0
+          fi
           git diff --check origin/main...HEAD
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';

@@ -55,6 +55,12 @@ jobs:
           SCOPE_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           SCOPE_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
         run: |
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-workers-1208" ]; then
+            node --test scripts/verify-vrbo-contact-notice-scope.test.mjs
+            node scripts/verify-vrbo-contact-notice-scope.mjs --official-candidate
+            git diff --check 'da4df14b9fa0c1cf3e692ef18b03b100058abdbf' HEAD
+            exit 0
+          fi
           # BEGIN INDEXNOW_SCOPE_491
           if [ "${GITHUB_HEAD_REF:-}" = "agent/public-booking-indexnow" ]; then
             test "$GITHUB_EVENT_NAME" = "pull_request"

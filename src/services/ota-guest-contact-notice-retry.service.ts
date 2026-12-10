@@ -1,5 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { sendGuestContactRecoveryHostNotice } from "../lib/mailer";
+import { otherOtaGuestContactNoticeRecipientWhere } from "./ota-guest-contact-notice-recipients";
+import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
+import { retryVrboPilotContactNotices } from "./vrbo-contact-notice-outbox.service";
 
 const TYPE = "CHANNEX_GUEST_CONTACT_RECOVERY_REQUIRED";
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -10,6 +13,23 @@ export async function retryGuestContactHostNotices(
   prisma: PrismaClient,
   options: { maxRetries: number; batchSize: number },
   send: typeof sendGuestContactRecoveryHostNotice = sendGuestContactRecoveryHostNotice,
+) {
+  // Keep the existing worker entry point and its frozen transport code intact.
+  // Separate queries and failure paths prevent either lane from starving the other.
+  const pilot = retryVrboPilotContactNotices(prisma, Math.min(options.batchSize, 2)).catch(() => {
+    console.error("[VRBO_CONTACT_NOTICE] pilot outbox tick failed");
+  });
+  try {
+    return await retryLegacyGuestContactHostNotices(prisma, options, send);
+  } finally {
+    await pilot;
+  }
+}
+
+async function retryLegacyGuestContactHostNotices(
+  prisma: PrismaClient,
+  options: { maxRetries: number; batchSize: number },
+  send: typeof sendGuestContactRecoveryHostNotice,
 ) {
   const messages = await prisma.messageLog.findMany({
     where: {
@@ -39,7 +59,7 @@ export async function retryGuestContactHostNotices(
         },
         select: {
           id: true, reservationNumber: true, source: true, status: true, checkOut: true,
-          guestEmail: true, guestPhone: true,
+          guestEmail: true, guestPhone: true, createdAt: true, propertyId: true, externalId: true,
           property: { select: { name: true } },
         },
       });
@@ -60,8 +80,21 @@ export async function retryGuestContactHostNotices(
         continue;
       }
       // Only active organization administrators may receive this notice.
+      const mode = vrboContactNoticeMode(reservation);
+      if (mode === "PANEL_ONLY") {
+        await skip("VRBO_PILOT_PANEL_ONLY");
+        continue;
+      }
+      if (mode === "HISTORICAL_PILOT") {
+        await skip("VRBO_PILOT_BEFORE_ACTIVATION");
+        continue;
+      }
+      if (mode === "PILOT") {
+        await skip("VRBO_NOTICE_ORIGINAL_PAYLOAD_UNAVAILABLE");
+        continue;
+      }
       const recipients = await prisma.dashboardUser.findMany({
-        where: { organizationId: message.organizationId, isActive: true, role: "ORG_ADMIN" },
+        where: otherOtaGuestContactNoticeRecipientWhere(message.organizationId),
         select: { email: true, fullName: true },
       });
       const to = clean(message.to).toLowerCase();

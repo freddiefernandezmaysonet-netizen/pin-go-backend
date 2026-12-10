@@ -51,6 +51,15 @@ model Organization {
   distributionProperties       DistributionProperty[]
   otaChannelConnections        OtaChannelConnection[]
   otaConnectionSessions        OtaConnectionSession[]
+  vrboContactNoticeSettings    VrboContactNoticeSettings?
+}
+
+model VrboContactNoticeSettings {
+  organizationId String @id
+  ownerId        String
+  recipientIds   String[] @default([])
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade, map: "VrboContactNoticeSettings_org_fkey")
+  owner          DashboardUser @relation(fields: [ownerId], references: [id], onDelete: Cascade, map: "VrboContactNoticeSettings_owner_fkey")
 }
 
 // One durable creation attempt per organization. Ambiguous outcomes require
@@ -93,6 +102,7 @@ model DashboardUser {
   propertyReviewResponses         PropertyReviewResponse[]         @relation("PropertyReviewResponseAuthor")
   propertyReviewResponseRevisions PropertyReviewResponseRevision[] @relation("PropertyReviewResponseRevisionAuthor")
   propertyReviewModerationEvents  PropertyReviewModerationEvent[]  @relation("PropertyReviewModerationActor")
+  vrboContactNoticeOwnership      VrboContactNoticeSettings[]
   otaConnectionSessions           OtaConnectionSession[]           @relation("OtaConnectionSessionRequester")
 
   @@index([organizationId, isActive])

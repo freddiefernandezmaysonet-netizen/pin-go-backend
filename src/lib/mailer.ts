@@ -1771,7 +1771,7 @@ export async function sendManualReservationGuestConfirmation(
 }
 
 
-export async function sendGuestContactRecoveryHostNotice(
+export function buildGuestContactRecoveryHostNotice(
   input: SendGuestContactRecoveryHostNoticeInput
 ) {
   const safeUrl = getSafeUrl(input.reservationDetailUrl);
@@ -1782,14 +1782,8 @@ export async function sendGuestContactRecoveryHostNotice(
   const safeSourceName = escapeHtml(input.sourceName);
   const missing = input.missingFields.map((field) => escapeHtml(field.toLowerCase())).join(" and ");
 
-  if (!resend) {
-    if (isProd) throw new Error("RESEND_API_KEY missing in production");
-    return { ok: true, mode: "console" };
-  }
-
   const subject = `Guest contact information required — Reservation #${input.reservationNumber}`;
-  const { data, error } = await resend.emails.send(
-    {
+  return {
       from: getEmailSender("channexAlerts"),
       to: input.to,
       subject,
@@ -1806,9 +1800,27 @@ export async function sendGuestContactRecoveryHostNotice(
           </p>
         </div>
       `,
-    },
-    { idempotencyKey: input.idempotencyKey }
-  );
+  };
+}
+
+type GuestContactRecoveryPayload = ReturnType<typeof buildGuestContactRecoveryHostNotice>;
+
+export async function sendGuestContactRecoveryPayload(payload: GuestContactRecoveryPayload, idempotencyKey: string) {
+  if (!resend) throw Object.assign(new Error("CONTACT_NOTICE_PROVIDER_UNCONFIGURED"), { statusCode: 400 });
+  const { data, error } = await resend.emails.send(payload, { idempotencyKey });
+  if (error) throw Object.assign(new Error("CONTACT_NOTICE_PROVIDER_REJECTED"), { statusCode: (error as {statusCode?: number}).statusCode, providerCode: error.name });
+  if (!data?.id) throw new Error("CONTACT_NOTICE_PROVIDER_ACCEPTANCE_MISSING");
+  return data;
+}
+
+export async function sendGuestContactRecoveryHostNotice(input: SendGuestContactRecoveryHostNoticeInput) {
+  const payload = buildGuestContactRecoveryHostNotice(input);
+  if (!resend) {
+    if (isProd) throw new Error("RESEND_API_KEY missing in production");
+    return { ok: true, mode: "console" };
+  }
+
+  const { data, error } = await resend.emails.send(payload, { idempotencyKey: input.idempotencyKey });
   if (error) throw new Error(`Resend guest contact recovery notice failed: ${error.name}`);
   return { ok: true, mode: "resend", data };
 }
