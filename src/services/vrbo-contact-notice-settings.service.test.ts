@@ -20,7 +20,7 @@ function fixture(config: { ownerId: string; recipientIds: string[] } | null) {
     $transaction: async (callback: (t: any) => Promise<any>) => callback(db),
     dashboardUser: {
       findMany: async ({ where }: any) => users.filter(u => where.organizationId === u.organizationId
-        && where.isActive === u.isActive && where.role.in.includes(u.role) && (!where.id || where.id.in.includes(u.id))),
+        && (where.isActive === undefined || where.isActive === u.isActive) && where.role.in.includes(u.role) && (!where.id || where.id.in.includes(u.id))).map((u,i) => ({...u,createdAt:new Date(i)})),
       findFirst: async ({ where }: any) => users.find(u => u.id === where.id && u.role === where.role && u.isActive === where.isActive),
     },
   };
@@ -39,7 +39,7 @@ test("only the designated owner sees and edits recipient settings", async () => 
   assert.equal(other.canEdit, false);
   assert.deepEqual(other.eligible, []);
   await assert.rejects(saveVrboContactNoticeRecipients(db, "serena", "second", ["owner"]), { code: "DESIGNATED_OWNER_REQUIRED" });
-  await assert.rejects(designateVrboContactNoticeOwner(db, "second", "serena", "second"), { code: "PLATFORM_ADMIN_REQUIRED" });
+  await assert.rejects(designateVrboContactNoticeOwner(db, "second", "serena", "second"), { code: "ORGANIZATION_ADMIN_ONE_REQUIRED" });
   await assert.rejects(saveVrboContactNoticeRecipients(db, "serena", "owner", ["external"]), { code: "RECIPIENT_NOT_ELIGIBLE" });
   await assert.rejects(saveVrboContactNoticeRecipients(db, "serena", "owner", ["inactive"]), { code: "RECIPIENT_NOT_ELIGIBLE" });
   assert.equal(writes.length, 0);
