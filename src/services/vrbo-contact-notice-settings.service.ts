@@ -1,5 +1,7 @@
 import { DashboardUserRole, Prisma, type PrismaClient } from "@prisma/client";
 
+import { firstTeamAccounts } from "./team-admin-one.service";
+
 type Db = Prisma.TransactionClient;
 const adminRoles: DashboardUserRole[] = [DashboardUserRole.ADMIN, DashboardUserRole.ORG_ADMIN];
 type Settings = { ownerId: string; recipientIds: string[] };
@@ -53,25 +55,32 @@ export async function readVrboContactNoticeSettings(db: Db, orgId: string, actor
     canEdit,
     selectedIds: canEdit && extra && valid.has(extra) ? [extra] : [],
     eligible: canEdit ? eligible.filter(u => u.id !== config.ownerId) : [],
+    ...(!config && await isVrboOrganizationAdminOne(db, orgId, actorId)
+      ? { initialOwnerChoices: eligible } : {}),
   };
+}
+
+// Use the original local Team account. An inactive or demoted original never
+// silently transfers authority to a newer member; an equal timestamp is ambiguous.
+async function isVrboOrganizationAdminOne(db: Db, orgId: string, actorId: string) {
+  const first = await firstTeamAccounts(db, orgId);
+  const [oldest, next] = first;
+  return !!oldest && oldest.id === actorId && oldest.isActive && adminRoles.includes(oldest.role)
+    && (!next || oldest.createdAt.getTime() !== next.createdAt.getTime());
 }
 
 export async function designateVrboContactNoticeOwner(prisma: PrismaClient, actorId: string, orgId: string, ownerId: string) {
   return prisma.$transaction(async db => {
-    const actor = await db.dashboardUser.findFirst({
-      where: { id: actorId, isActive: true, role: DashboardUserRole.PLATFORM_ADMIN },
-      select: { id: true },
-    });
-    if (!actor) throw new VrboNoticeSettingsError("PLATFORM_ADMIN_REQUIRED", 403);
+    if (!(await isVrboOrganizationAdminOne(db, orgId, actorId))) {
+      throw new VrboNoticeSettingsError("ORGANIZATION_ADMIN_ONE_REQUIRED", 403);
+    }
     if (!(await eligibleUsers(db, orgId, [ownerId])).length) {
       throw new VrboNoticeSettingsError("OWNER_NOT_ELIGIBLE", 422);
     }
-    // A designation or transfer is explicit. A transfer clears the optional additional recipient.
-    await db.$executeRaw`INSERT INTO "VrboContactNoticeSettings" ("organizationId", "ownerId")
-      VALUES (${orgId}, ${ownerId}) ON CONFLICT ("organizationId") DO UPDATE SET
-      "recipientIds" = CASE WHEN "VrboContactNoticeSettings"."ownerId" = EXCLUDED."ownerId"
-        THEN "VrboContactNoticeSettings"."recipientIds" ELSE ARRAY[]::TEXT[] END,
-      "ownerId" = EXCLUDED."ownerId"`;
+    const inserted = await db.$executeRaw`INSERT INTO "VrboContactNoticeSettings" ("organizationId", "ownerId")
+      VALUES (${orgId}, ${ownerId}) ON CONFLICT ("organizationId") DO NOTHING`;
+    if (inserted !== 1) throw new VrboNoticeSettingsError("OWNER_ALREADY_DESIGNATED", 409);
+    return readVrboContactNoticeSettings(db, orgId, actorId);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 

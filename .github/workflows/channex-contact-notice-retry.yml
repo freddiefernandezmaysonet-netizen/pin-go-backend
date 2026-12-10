@@ -1,10 +1,11 @@
 name: Channex contact host notice retries
 on:
   pull_request:
-    branches: [main, release/last-minute-window-on-fbdd6f]
+    branches: [main, release/last-minute-window-on-fbdd6f, codex/vrbo-contact-notice-api-1208]
     paths:
       - 'src/services/ota-guest-contact-notice-retry*'
       - 'src/services/vrbo-contact-notice-*'
+      - 'src/services/team-admin-one.service.ts'
       - 'src/routes/team.routes.ts'
       - 'src/services/ota-guest-contact-recovery-host-notification.service.ts'
       - 'src/services/ota-guest-contact-recovery.service.ts'

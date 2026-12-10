@@ -3,6 +3,7 @@ import { PrismaClient, DashboardUserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { requireAuth } from "../middleware/requireAuth";
+import { earliestTeamAccountAt, firstTeamAccounts, isProtectedFromTeamDeactivation } from "../services/team-admin-one.service";
 import {
   designateVrboContactNoticeOwner, readVrboContactNoticeSettings,
   saveVrboContactNoticeRecipients, VrboNoticeSettingsError
@@ -101,17 +102,19 @@ teamRouter.put(vrboNoticePath, requireAuth, async (req, res) => {
   }
 });
 
-teamRouter.put("/api/internal/admin/organizations/:organizationId/vrbo-contact-notice-owner", requireAuth, async (req, res) => {
+teamRouter.put("/api/team/vrbo-contact-notice-owner", requireAuth, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const actorId = String(getAuthUser(req)?.id ?? "").trim();
-    const organizationId = String(req.params.organizationId ?? "").trim();
-    const ownerId = typeof req.body?.ownerId === "string" ? req.body.ownerId.trim() : "";
-    if (!actorId || !organizationId || !ownerId || ownerId.length > 128) {
+    const actor = await requireOrgAdmin(req, res);
+    if (!actor) return;
+    // Never accept an organization override from the browser.
+    const body = req.body;
+    if (!body || Object.keys(body).length !== 1 || typeof body.ownerId !== "string"
+      || !body.ownerId.trim() || body.ownerId.length > 128) {
       return res.status(422).json({ ok: false, error: "DESIGNATION_REQUIRED" });
     }
-    await designateVrboContactNoticeOwner(prisma, actorId, organizationId, ownerId);
-    return res.json({ ok: true });
+    const result = await designateVrboContactNoticeOwner(prisma, actor.id, actor.organizationId, body.ownerId.trim());
+    return res.json({ ok: true, ...result, designatedOwnerId: body.ownerId.trim() });
   } catch (error) {
     return vrboSettingsFailure(error, res);
   }
@@ -149,7 +152,10 @@ teamRouter.get("/api/team/users", requireAuth, async (req: any, res) => {
       },
     });
 
-    res.json({ ok: true, users });
+    const earliest = earliestTeamAccountAt(users);
+    res.json({ ok: true, users: users.map(user => ({
+      ...user, deactivationProtected: isProtectedFromTeamDeactivation(user, earliest),
+    })) });
   } catch (error) {
     console.error("[team users list]", error);
     res.status(500).json({ ok: false, error: "Failed to list team users" });
@@ -263,6 +269,7 @@ teamRouter.patch("/api/team/users/:userId", requireAuth, async (req: any, res) =
         id: true,
         role: true,
         isActive: true,
+        createdAt: true,
       },
     });
 
@@ -307,6 +314,12 @@ if (target.role === DashboardUserRole.PLATFORM_ADMIN) {
     }
 
     if (typeof req.body?.isActive === "boolean") {
+      if (req.body.isActive === false) {
+        const [original] = await firstTeamAccounts(prisma, admin.organizationId, 1);
+        if (isProtectedFromTeamDeactivation(target, original?.createdAt.getTime())) {
+          return res.status(409).json({ ok: false, error: "TEAM_ADMIN_ONE_CANNOT_DEACTIVATE" });
+        }
+      }
       if (target.id === admin.id && req.body.isActive === false) {
         return res.status(400).json({
           ok: false,
