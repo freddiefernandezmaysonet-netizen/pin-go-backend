@@ -6,7 +6,8 @@ import { requireAuth } from "../middleware/requireAuth";
 import { earliestOrganizationAdminAt, firstOrganizationAdmins, isProtectedFromTeamDeactivation } from "../services/team-admin-one.service";
 import {
   designateVrboContactNoticeOwner, readVrboContactNoticeSettings,
-  saveVrboContactNoticeRecipients, VrboNoticeSettingsError
+  saveVrboContactNoticeRecipients, VrboNoticeSettingsError,
+  readVrboRecipientPolicy, saveVrboRecipientPolicy, vrboRecipientPolicyEnabled
 } from "../services/vrbo-contact-notice-settings.service";
 
 const prisma = new PrismaClient();
@@ -84,6 +85,11 @@ teamRouter.get(vrboNoticePath, requireAuth, async (req, res) => {
   try {
     const actor = await requireOrgAdmin(req, res);
     if (!actor) return;
+    if (vrboRecipientPolicyEnabled()) {
+      const policy = await readVrboRecipientPolicy(prisma, actor.organizationId, actor.id);
+      return res.json({ ok: true, status: policy.status === "READY" ? "READY" : "OWNER_REQUIRED",
+        canEdit: false, selectedIds: [], eligible: [] });
+    }
     return res.json({ ok: true, ...await readVrboContactNoticeSettings(prisma, actor.organizationId, actor.id) });
   } catch (error) {
     return vrboSettingsFailure(error, res);
@@ -95,6 +101,7 @@ teamRouter.put(vrboNoticePath, requireAuth, async (req, res) => {
   try {
     const actor = await requireOrgAdmin(req, res);
     if (!actor) return;
+    if (vrboRecipientPolicyEnabled()) throw new VrboNoticeSettingsError("VRBO_NOTICE_RELOAD_REQUIRED", 409);
     const result = await saveVrboContactNoticeRecipients(prisma, actor.organizationId, actor.id, req.body?.recipientIds);
     return res.json({ ok: true, ...result });
   } catch (error) {
@@ -107,6 +114,7 @@ teamRouter.put("/api/team/vrbo-contact-notice-owner", requireAuth, async (req, r
   try {
     const actor = await requireOrgAdmin(req, res);
     if (!actor) return;
+    if (vrboRecipientPolicyEnabled()) throw new VrboNoticeSettingsError("VRBO_NOTICE_RELOAD_REQUIRED", 409);
     // Never accept an organization override from the browser.
     const body = req.body;
     if (!body || Object.keys(body).length !== 1 || typeof body.ownerId !== "string"
@@ -118,6 +126,31 @@ teamRouter.put("/api/team/vrbo-contact-notice-owner", requireAuth, async (req, r
   } catch (error) {
     return vrboSettingsFailure(error, res);
   }
+});
+
+const vrboPolicyPath = "/api/team/vrbo-contact-notice-policy";
+teamRouter.get(vrboPolicyPath, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const actor = await requireOrgAdmin(req, res);
+    if (!actor) return;
+    if (!vrboRecipientPolicyEnabled()) return res.json({ ok: true, available: false });
+    return res.json({ ok: true, available: true, ...await readVrboRecipientPolicy(prisma, actor.organizationId, actor.id) });
+  } catch (error) { return vrboSettingsFailure(error, res); }
+});
+
+teamRouter.put(vrboPolicyPath, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const actor = await requireOrgAdmin(req, res);
+    if (!actor) return;
+    if (!vrboRecipientPolicyEnabled()) throw new VrboNoticeSettingsError("VRBO_NOTICE_POLICY_DISABLED", 409);
+    if (!req.body || Object.keys(req.body).length !== 1 || !Object.hasOwn(req.body, "recipientIds")) {
+      throw new VrboNoticeSettingsError("SELECT_ONE_OR_TWO_RECIPIENTS", 422);
+    }
+    const result = await saveVrboRecipientPolicy(prisma, actor.organizationId, actor.id, req.body.recipientIds);
+    return res.json({ ok: true, available: true, ...result });
+  } catch (error) { return vrboSettingsFailure(error, res); }
 });
 
 /**

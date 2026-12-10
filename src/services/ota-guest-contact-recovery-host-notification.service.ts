@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { buildGuestContactRecoveryHostNotice, sendGuestContactRecoveryHostNotice } from "../lib/mailer";
 import { sendLoggedEmail } from "./email-delivery.service";
 import { otherOtaGuestContactNoticeRecipientWhere } from "./ota-guest-contact-notice-recipients";
-import { vrboContactNoticeRecipients } from "./vrbo-contact-notice-settings.service";
+import { isVrboContactSource, resolveVrboNoticeRecipients, vrboRecipientPolicyEnabled } from "./vrbo-contact-notice-settings.service";
 import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
 
 import { enqueueVrboPilotContactNotice } from "./vrbo-contact-notice-outbox.service";
@@ -59,7 +59,7 @@ export async function notifyHostGuestContactRecoveryRequired(
     return { sent: 0, skipped: true, reason: "VRBO_PILOT_BEFORE_ACTIVATION" } as const;
   }
   const pilotRecipients = mode === "PILOT"
-    ? await vrboContactNoticeRecipients(prisma, organizationId).catch(() => null) : null;
+    ? await resolveVrboNoticeRecipients(prisma, organizationId).catch(() => null) : null;
   const noticeInput = (to: string, fullName: string | null) => ({
     to, hostName: fullName,
     reservationNumber: reservation.reservationNumber ?? reservation.id,
@@ -97,12 +97,13 @@ export async function notifyHostGuestContactRecoveryRequired(
     }
     return { sent, skipped: false } as const;
   }
-  const recipients = await prisma.dashboardUser.findMany({
+  const usePolicy = vrboRecipientPolicyEnabled() && isVrboContactSource(reservation.source);
+  const recipients = usePolicy ? await resolveVrboNoticeRecipients(prisma, organizationId) : await prisma.dashboardUser.findMany({
     where: otherOtaGuestContactNoticeRecipientWhere(organizationId),
     select: { email: true, fullName: true },
     orderBy: { createdAt: "asc" },
   });
-  if (!recipients.length) return { sent: 0, skipped: true, reason: "NO_ACTIVE_ORG_ADMIN" } as const;
+  if (!recipients.length) return { sent: 0, skipped: true, reason: usePolicy ? "VRBO_NOTICE_RECIPIENTS_REQUIRED" : "NO_ACTIVE_ORG_ADMIN" } as const;
 
   let sent = 0;
   for (const recipient of recipients) {
