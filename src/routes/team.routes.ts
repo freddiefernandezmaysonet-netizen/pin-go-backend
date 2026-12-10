@@ -3,6 +3,10 @@ import { PrismaClient, DashboardUserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { requireAuth } from "../middleware/requireAuth";
+import {
+  designateVrboContactNoticeOwner, readVrboContactNoticeSettings,
+  saveVrboContactNoticeRecipients, VrboNoticeSettingsError
+} from "../services/vrbo-contact-notice-settings.service";
 
 const prisma = new PrismaClient();
 export const teamRouter = Router();
@@ -65,6 +69,53 @@ async function requireOrgAdmin(req: any, res: any) {
 
   return dbUser;
 }
+
+const vrboNoticePath = "/api/team/vrbo-contact-notice";
+function vrboSettingsFailure(error: unknown, res: import("express").Response) {
+  if (error instanceof VrboNoticeSettingsError) {
+    return res.status(error.status).json({ ok: false, error: error.code });
+  }
+  return res.status(500).json({ ok: false, error: "VRBO_NOTICE_SETTINGS_UNAVAILABLE" });
+}
+
+teamRouter.get(vrboNoticePath, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const actor = await requireOrgAdmin(req, res);
+    if (!actor) return;
+    return res.json({ ok: true, ...await readVrboContactNoticeSettings(prisma, actor.organizationId, actor.id) });
+  } catch (error) {
+    return vrboSettingsFailure(error, res);
+  }
+});
+
+teamRouter.put(vrboNoticePath, requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const actor = await requireOrgAdmin(req, res);
+    if (!actor) return;
+    const result = await saveVrboContactNoticeRecipients(prisma, actor.organizationId, actor.id, req.body?.recipientIds);
+    return res.json({ ok: true, ...result });
+  } catch (error) {
+    return vrboSettingsFailure(error, res);
+  }
+});
+
+teamRouter.put("/api/internal/admin/organizations/:organizationId/vrbo-contact-notice-owner", requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const actorId = String(getAuthUser(req)?.id ?? "").trim();
+    const organizationId = String(req.params.organizationId ?? "").trim();
+    const ownerId = typeof req.body?.ownerId === "string" ? req.body.ownerId.trim() : "";
+    if (!actorId || !organizationId || !ownerId || ownerId.length > 128) {
+      return res.status(422).json({ ok: false, error: "DESIGNATION_REQUIRED" });
+    }
+    await designateVrboContactNoticeOwner(prisma, actorId, organizationId, ownerId);
+    return res.json({ ok: true });
+  } catch (error) {
+    return vrboSettingsFailure(error, res);
+  }
+});
 
 /**
  * GET /api/team/users

@@ -1,9 +1,11 @@
 name: Channex contact host notice retries
 on:
   pull_request:
-    branches: [main]
+    branches: [main, release/last-minute-window-on-fbdd6f]
     paths:
       - 'src/services/ota-guest-contact-notice-retry*'
+      - 'src/services/vrbo-contact-notice-*'
+      - 'src/routes/team.routes.ts'
       - 'src/services/ota-guest-contact-recovery-host-notification.service.ts'
       - 'src/services/ota-guest-contact-recovery.service.ts'
       - 'src/workers/message.retry.worker.ts'
@@ -26,4 +28,4 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npx --no-install prisma generate --schema ./prisma
       - run: npx --no-install tsc -p tsconfig.channex-contact-notice-retry.json
-      - run: node --import tsx --test src/services/ota-guest-contact-notice-retry.service.test.ts src/services/ota-guest-contact-automation-closure.contract.test.ts
+      - run: node --import tsx --test src/services/ota-guest-contact-notice-retry.service.test.ts src/services/ota-guest-contact-automation-closure.contract.test.ts src/services/ota-guest-contact-recovery.service.test.ts src/services/vrbo-contact-notice-settings.service.test.ts src/services/vrbo-contact-notice-rollout.test.ts
