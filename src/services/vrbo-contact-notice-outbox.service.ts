@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { MessageLog, PrismaClient } from "@prisma/client";
 import { buildGuestContactRecoveryHostNotice, sendGuestContactRecoveryPayload } from "../lib/mailer";
 import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
-import { vrboContactNoticeRecipients } from "./vrbo-contact-notice-settings.service";
+import { resolveVrboNoticeRecipients } from "./vrbo-contact-notice-settings.service";
 
 const TYPE = "CHANNEX_GUEST_CONTACT_RECOVERY_REQUIRED";
 const ACTIVE = ["VRBO_OUTBOX_PENDING", "VRBO_OUTBOX_SENDING", "VRBO_OUTBOX_RETRY"];
@@ -61,7 +61,7 @@ async function eligible(prisma: PrismaClient, scope: Scope, intent: Intent) {
     select: { workflowState: true },
   });
   if (issue?.workflowState !== "ACTION_REQUIRED") return false;
-  const recipients = await vrboContactNoticeRecipients(prisma, scope.organizationId);
+  const recipients = await resolveVrboNoticeRecipients(prisma, scope.organizationId);
   return recipients.some(user => user.id === intent.recipientId && clean(user.email) === intent.payload.to);
 }
 

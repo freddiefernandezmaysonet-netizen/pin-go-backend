@@ -1,3 +1,4 @@
+import { firstOrganizationAdmins } from "./team-admin-one.service";
 import { DashboardUserRole, Prisma, type PrismaClient } from "@prisma/client";
 
 type Db = Prisma.TransactionClient;
@@ -104,4 +105,90 @@ export async function vrboContactNoticeRecipients(db: Db, orgId: string) {
   if (!owner) return [];
   const additional = users.find(u => u.id === extra && u.email.trim().toLowerCase() !== owner.email.trim().toLowerCase());
   return additional ? [owner, additional] : [owner];
+}
+
+/** Coordinate activation across API and the separate notice processes. */
+export function vrboRecipientPolicyEnabled() {
+  return process.env.VRBO_CONTACT_NOTICE_RECIPIENT_POLICY_V2 === "true";
+}
+
+async function adminOne(db: Db, orgId: string) {
+  const [first, next] = await firstOrganizationAdmins(db, orgId);
+  return first?.isActive && first.createdAt.getTime() !== next?.createdAt.getTime()
+    ? first.id : undefined;
+}
+
+async function resolveVrboRecipients(db: Db, orgId: string) {
+  const [first, config, eligible] = await Promise.all([adminOne(db, orgId), settings(db, orgId), eligibleUsers(db, orgId)]);
+  const byId = new Map(eligible.map(u => [u.id, u]));
+  const savedIds = config ? [config.ownerId, additionalId(config)].filter((id): id is string => !!id) : [];
+  const activeSaved = savedIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+  const fallback = first ? byId.get(first) : undefined;
+  const recipients = config ? activeSaved : fallback ? [fallback] : [];
+  const seen = new Set<string>();
+  return {
+    first,
+    eligible,
+    unavailableSelection: !!config && activeSaved.length !== savedIds.length,
+    defaultSelection: !config,
+    recipients: recipients.filter(u => {
+      const email = u.email.trim().toLowerCase();
+      if (seen.has(email)) return false;
+      seen.add(email);
+      return true;
+    }),
+  };
+}
+
+export async function readVrboRecipientPolicy(db: Db, orgId: string, actorId: string) {
+  const result = await resolveVrboRecipients(db, orgId);
+  const canEdit = result.first === actorId;
+  return {
+    status: result.recipients.length ? "READY" as const : "NO_ELIGIBLE_RECIPIENT" as const,
+    canEdit,
+    defaultSelection: result.defaultSelection,
+    unavailableSelection: result.unavailableSelection,
+    adminOneId: canEdit ? result.first : undefined,
+    selectedIds: canEdit ? result.recipients.map(u => u.id) : [],
+    eligible: canEdit ? result.eligible : [],
+  };
+}
+
+export async function saveVrboRecipientPolicy(prisma: PrismaClient, orgId: string, actorId: string, input: unknown) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 2 ||
+      new Set(input).size !== input.length ||
+      input.some(id => typeof id !== "string" || !id.trim() || id.length > 128)) {
+    throw new VrboNoticeSettingsError("SELECT_ONE_OR_TWO_RECIPIENTS", 422);
+  }
+  const ids = input as string[];
+  try {
+    return await prisma.$transaction(async db => {
+      if (await adminOne(db, orgId) !== actorId) {
+        throw new VrboNoticeSettingsError("ORGANIZATION_ADMIN_ONE_REQUIRED", 403);
+      }
+      if (ids.length === 2 && !ids.includes(actorId)) {
+        throw new VrboNoticeSettingsError("ADMIN_ONE_REQUIRED_FOR_TWO_RECIPIENTS", 422);
+      }
+      const recipients = await eligibleUsers(db, orgId, ids);
+      if (recipients.length !== ids.length || new Set(recipients.map(u => u.email.trim().toLowerCase())).size !== ids.length) {
+        throw new VrboNoticeSettingsError("RECIPIENT_NOT_ELIGIBLE", 422);
+      }
+      // Encode in the existing shape; pre-upgrade notice processes still understand saved choices.
+      await db.$executeRaw`INSERT INTO "VrboContactNoticeSettings" ("organizationId", "ownerId", "recipientIds")
+        VALUES (${orgId}, ${ids[0]}, ARRAY[${ids[1] ? Prisma.sql`${ids[1]}` : Prisma.empty}]::TEXT[])
+        ON CONFLICT ("organizationId") DO UPDATE SET "ownerId" = EXCLUDED."ownerId",
+        "recipientIds" = EXCLUDED."recipientIds"`;
+      return readVrboRecipientPolicy(db, orgId, actorId);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+      throw new VrboNoticeSettingsError("VRBO_NOTICE_SETTINGS_CONFLICT", 409);
+    }
+    throw error;
+  }
+}
+
+export async function resolveVrboNoticeRecipients(db: Db, orgId: string) {
+  return vrboRecipientPolicyEnabled() ? (await resolveVrboRecipients(db, orgId)).recipients
+    : vrboContactNoticeRecipients(db, orgId);
 }
