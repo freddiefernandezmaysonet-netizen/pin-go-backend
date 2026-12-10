@@ -30,6 +30,7 @@ function fixture(overrides: Record<string, any> = {}) {
 const options = { maxRetries: 3, batchSize: 20 };
 const pilotReservation = { externalId: "verified-fixture", propertyId: "prop", createdAt: new Date("2026-12-08T16:00:00Z") };
 test.before(() => {
+  process.env.APP_URL = "https://dashboard.example.test";
   process.env.VRBO_CONTACT_NOTICE_PILOT_PROPERTY_ID = pilotReservation.propertyId;
   process.env.VRBO_CONTACT_NOTICE_PILOT_START_UTC = pilotReservation.createdAt.toISOString();
   process.env.VRBO_CONTACT_NOTICE_PILOT_MODE = "TEST_BOOKING";
@@ -72,13 +73,16 @@ test("only selected Vrbo admins receive one notice each, within the same organiz
     messageLog: { findFirst: async ({ where }: any) => delivered.has(where.to) ? { id: "sent" } : null },
   };
   const notice = { reservationId: "res", missingFields: ["EMAIL", "PHONE"] };
-  const dispatch = async ({ to }: any) => {
-    delivered.add(to);
-    return { ok: true as const, status: "SENT" as const, providerMessageId: "fake", error: null };
+  const enqueue = async (_db: unknown, scope: unknown, recipientId: string, payload: { to: string }) => {
+    assert.deepEqual(scope, { reservationId: "res", propertyId: "prop", organizationId: "org" });
+    assert.equal(recipientId, payload.to);
+    if (delivered.has(payload.to)) return false;
+    delivered.add(payload.to);
+    return true;
   };
-  assert.equal((await notifyHostGuestContactRecoveryRequired(db as any, notice, dispatch)).sent, 2);
+  assert.equal((await notifyHostGuestContactRecoveryRequired(db as any, notice, undefined, enqueue)).sent, 2);
   assert.deepEqual([...delivered].sort(), ["owner@example.test", "team-admin@example.test"]);
-  assert.equal((await notifyHostGuestContactRecoveryRequired(db as any, notice, dispatch)).sent, 0);
+  assert.equal((await notifyHostGuestContactRecoveryRequired(db as any, notice, undefined, enqueue)).sent, 0);
 });
 
 test("an unconfigured or unavailable Vrbo notice never falls back to all admins", async () => {
@@ -95,27 +99,12 @@ test("an unconfigured or unavailable Vrbo notice never falls back to all admins"
   }
 });
 
-test("retry accepts a team ADMIN in the same organization", async () => {
+test("failed pilot notices without a frozen original request never resend", async () => {
   const f = fixture({ reservation: { source: "Vrbo" } });
-  f.db.$queryRaw = async () => [{ ownerId: "host", recipientIds: ["host"] }];
-  f.db.dashboardUser.findMany = async ({ where }: any) =>
-    where.organizationId === "org" && where.isActive === true && where.role.in.includes("ADMIN")
-      ? [{ id: "host", email: "host@example.com", fullName: "Host" }] : [];
-  assert.deepEqual(await retryGuestContactHostNotices(f.db, options, f.send), { sent: 1, failed: 0, skipped: 0 });
-  assert.equal(f.sends[0].to, "host@example.com");
-});
-
-test("Vrbo retry never redirects a failed notice to a newly selected administrator", async () => {
-  const f = fixture({ reservation: { source: "Vrbo" } });
-  f.db.$queryRaw = async () => [{ ownerId: "owner", recipientIds: ["new"] }];
-  f.db.dashboardUser.findMany = async ({ where }: any) => [
-    { id: "owner", email: "owner@example.test", fullName: "Owner" },
-    { id: "new", email: "new@example.test", fullName: "New recipient" },
-    { id: "old", email: "host@example.com", fullName: "Original recipient" },
-  ].filter(u => where.id.in.includes(u.id));
+  f.db.dashboardUser.findMany = async () => assert.fail("no replacement recipient lookup");
   assert.deepEqual(await retryGuestContactHostNotices(f.db, options, f.send), { sent: 0, failed: 0, skipped: 1 });
   assert.equal(f.sends.length, 0);
-  assert.equal(f.updates[0].data.error, "CONTACT_NOTICE_RECIPIENT_NO_LONGER_ELIGIBLE");
+  assert.equal(f.updates[0].data.error, "VRBO_NOTICE_ORIGINAL_PAYLOAD_UNAVAILABLE");
 });
 
 test("retry cannot send to another role when no active organization admin exists", async () => {

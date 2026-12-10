@@ -1,7 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { sendGuestContactRecoveryHostNotice } from "../lib/mailer";
 import { otherOtaGuestContactNoticeRecipientWhere } from "./ota-guest-contact-notice-recipients";
-import { vrboContactNoticeRecipients } from "./vrbo-contact-notice-settings.service";
 import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
 
 const TYPE = "CHANNEX_GUEST_CONTACT_RECOVERY_REQUIRED";
@@ -72,9 +71,11 @@ export async function retryGuestContactHostNotices(
         await skip("VRBO_PILOT_BEFORE_ACTIVATION");
         continue;
       }
-      const recipients = mode === "PILOT"
-        ? await vrboContactNoticeRecipients(prisma, message.organizationId)
-        : await prisma.dashboardUser.findMany({
+      if (mode === "PILOT") {
+        await skip("VRBO_NOTICE_ORIGINAL_PAYLOAD_UNAVAILABLE");
+        continue;
+      }
+      const recipients = await prisma.dashboardUser.findMany({
         where: otherOtaGuestContactNoticeRecipientWhere(message.organizationId),
         select: { email: true, fullName: true },
       });
