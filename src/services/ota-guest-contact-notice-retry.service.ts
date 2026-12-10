@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { sendGuestContactRecoveryHostNotice } from "../lib/mailer";
 import { otherOtaGuestContactNoticeRecipientWhere } from "./ota-guest-contact-notice-recipients";
 import { vrboContactNoticeMode } from "./vrbo-contact-notice-rollout";
+import { retryVrboPilotContactNotices } from "./vrbo-contact-notice-outbox.service";
 
 const TYPE = "CHANNEX_GUEST_CONTACT_RECOVERY_REQUIRED";
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -12,6 +13,23 @@ export async function retryGuestContactHostNotices(
   prisma: PrismaClient,
   options: { maxRetries: number; batchSize: number },
   send: typeof sendGuestContactRecoveryHostNotice = sendGuestContactRecoveryHostNotice,
+) {
+  // Keep the existing worker entry point and its frozen transport code intact.
+  // Separate queries and failure paths prevent either lane from starving the other.
+  const pilot = retryVrboPilotContactNotices(prisma, Math.min(options.batchSize, 2)).catch(() => {
+    console.error("[VRBO_CONTACT_NOTICE] pilot outbox tick failed");
+  });
+  try {
+    return await retryLegacyGuestContactHostNotices(prisma, options, send);
+  } finally {
+    await pilot;
+  }
+}
+
+async function retryLegacyGuestContactHostNotices(
+  prisma: PrismaClient,
+  options: { maxRetries: number; batchSize: number },
+  send: typeof sendGuestContactRecoveryHostNotice,
 ) {
   const messages = await prisma.messageLog.findMany({
     where: {

@@ -10,7 +10,11 @@ function fixture(overrides: Record<string, any> = {}) {
   const reservation = { ...pilotReservation, id: "res", reservationNumber: "PG-1", source: "Airbnb", status: "ACTIVE", checkOut: new Date("2100-01-01"), guestEmail: null, guestPhone: "+17875550100", property: { name: "Property" } };
   const db = {
     messageLog: {
-      findMany: async (query: any) => { queries.push(query); return [{ ...message, ...overrides.message }]; },
+      findMany: async (query: any) => {
+        if (Array.isArray(query.where.status?.in)) return [];
+        queries.push(query);
+        return [{ ...message, ...overrides.message }];
+      },
       findFirst: async () => overrides.alreadySent ?? null,
       update: async (query: any) => { updates.push(query); return query; },
     },
@@ -180,4 +184,38 @@ test("old Vrbo reservations in the pilot are not resent or redirected", async ()
   assert.deepEqual(await retryGuestContactHostNotices(f.db, options, f.send), { sent: 0, failed: 0, skipped: 1 });
   assert.equal(f.sends.length, 0);
   assert.equal(f.updates[0].data.error, "VRBO_PILOT_BEFORE_ACTIVATION");
+});
+
+
+test("shared worker entry point drains both queues with independent bounds and failures", async () => {
+  const f = fixture();
+  const find = f.db.messageLog.findMany;
+  const scopes: { take: number; lane: string }[] = [];
+  const originalError = console.error;
+  const warnings: unknown[][] = [];
+  console.error = (...args) => { warnings.push(args); };
+  try {
+    f.db.messageLog.findMany = async (query: any) => {
+      const pilot = Array.isArray(query.where.status?.in);
+      scopes.push({ take: query.take, lane: pilot ? "pilot" : "legacy" });
+      if (pilot) throw Error("pilot queue read failed");
+      return find(query);
+    };
+    assert.deepEqual(await retryGuestContactHostNotices(f.db, options, f.send), { sent: 1, failed: 0, skipped: 0 });
+    assert.deepEqual(scopes, [{ take: 2, lane: "pilot" }, { take: 20, lane: "legacy" }]);
+    assert.equal(warnings.length, 1);
+
+    const g = fixture();
+    let pilotRead = false;
+    g.db.messageLog.findMany = async (query: any) => {
+      if (!Array.isArray(query.where.status?.in)) throw Error("legacy queue read failed");
+      await new Promise(resolve => setImmediate(resolve));
+      pilotRead = true;
+      return [];
+    };
+    await assert.rejects(retryGuestContactHostNotices(g.db, options, g.send), /legacy queue read failed/);
+    assert.equal(pilotRead, true);
+  } finally {
+    console.error = originalError;
+  }
 });
