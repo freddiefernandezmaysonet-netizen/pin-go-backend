@@ -1,6 +1,6 @@
 import { DashboardUserRole, Prisma, type PrismaClient } from "@prisma/client";
 
-import { firstTeamAccounts } from "./team-admin-one.service";
+import { firstOrganizationAdmins } from "./team-admin-one.service";
 
 type Db = Prisma.TransactionClient;
 const adminRoles: DashboardUserRole[] = [DashboardUserRole.ADMIN, DashboardUserRole.ORG_ADMIN];
@@ -60,10 +60,10 @@ export async function readVrboContactNoticeSettings(db: Db, orgId: string, actor
   };
 }
 
-// Use the original local Team account. An inactive or demoted original never
-// silently transfers authority to a newer member; an equal timestamp is ambiguous.
+// Identify the oldest administrator within the actor’s organization, not the oldest member.
+// An inactive first administrator or equal timestamps never transfer authority.
 async function isVrboOrganizationAdminOne(db: Db, orgId: string, actorId: string) {
-  const first = await firstTeamAccounts(db, orgId);
+  const first = await firstOrganizationAdmins(db, orgId);
   const [oldest, next] = first;
   return !!oldest && oldest.id === actorId && oldest.isActive && adminRoles.includes(oldest.role)
     && (!next || oldest.createdAt.getTime() !== next.createdAt.getTime());

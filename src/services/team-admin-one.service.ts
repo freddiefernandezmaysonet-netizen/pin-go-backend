@@ -1,12 +1,12 @@
 import { DashboardUserRole, type Prisma } from "@prisma/client";
 
-const humanTeamRoles: DashboardUserRole[] = [
-  DashboardUserRole.ADMIN, DashboardUserRole.ORG_ADMIN, DashboardUserRole.MEMBER,
+const organizationAdminRoles: DashboardUserRole[] = [
+  DashboardUserRole.ADMIN, DashboardUserRole.ORG_ADMIN,
 ];
 
-export function firstTeamAccounts(db: Prisma.TransactionClient, organizationId: string, take = 2) {
+export function firstOrganizationAdmins(db: Prisma.TransactionClient, organizationId: string, take = 2) {
   return db.dashboardUser.findMany({
-    where: { organizationId, role: { in: humanTeamRoles } },
+    where: { organizationId, role: { in: organizationAdminRoles } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take,
     select: { id: true, isActive: true, role: true, createdAt: true },
@@ -14,9 +14,9 @@ export function firstTeamAccounts(db: Prisma.TransactionClient, organizationId: 
 }
 
 type TeamAccount = { role: DashboardUserRole; createdAt: Date };
-export function earliestTeamAccountAt(users: TeamAccount[]): number | undefined {
+export function earliestOrganizationAdminAt(users: TeamAccount[]): number | undefined {
   return users.reduce<number | undefined>((first, user) => {
-    if (!humanTeamRoles.includes(user.role)) return first;
+    if (!organizationAdminRoles.includes(user.role)) return first;
     const created = user.createdAt.getTime();
     return first === undefined || created < first ? created : first;
   }, undefined);
@@ -24,5 +24,5 @@ export function earliestTeamAccountAt(users: TeamAccount[]): number | undefined 
 
 // On legacy equal timestamps protect every possible original rather than guessing.
 export function isProtectedFromTeamDeactivation(user: TeamAccount, earliest: number | undefined) {
-  return earliest !== undefined && humanTeamRoles.includes(user.role) && user.createdAt.getTime() === earliest;
+  return earliest !== undefined && organizationAdminRoles.includes(user.role) && user.createdAt.getTime() === earliest;
 }

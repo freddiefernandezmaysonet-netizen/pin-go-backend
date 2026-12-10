@@ -3,7 +3,7 @@ import { PrismaClient, DashboardUserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { requireAuth } from "../middleware/requireAuth";
-import { earliestTeamAccountAt, firstTeamAccounts, isProtectedFromTeamDeactivation } from "../services/team-admin-one.service";
+import { earliestOrganizationAdminAt, firstOrganizationAdmins, isProtectedFromTeamDeactivation } from "../services/team-admin-one.service";
 import {
   designateVrboContactNoticeOwner, readVrboContactNoticeSettings,
   saveVrboContactNoticeRecipients, VrboNoticeSettingsError
@@ -152,7 +152,7 @@ teamRouter.get("/api/team/users", requireAuth, async (req: any, res) => {
       },
     });
 
-    const earliest = earliestTeamAccountAt(users);
+    const earliest = earliestOrganizationAdminAt(users);
     res.json({ ok: true, users: users.map(user => ({
       ...user, deactivationProtected: isProtectedFromTeamDeactivation(user, earliest),
     })) });
@@ -315,7 +315,7 @@ if (target.role === DashboardUserRole.PLATFORM_ADMIN) {
 
     if (typeof req.body?.isActive === "boolean") {
       if (req.body.isActive === false) {
-        const [original] = await firstTeamAccounts(prisma, admin.organizationId, 1);
+        const [original] = await firstOrganizationAdmins(prisma, admin.organizationId, 1);
         if (isProtectedFromTeamDeactivation(target, original?.createdAt.getTime())) {
           return res.status(409).json({ ok: false, error: "TEAM_ADMIN_ONE_CANNOT_DEACTIVATE" });
         }
