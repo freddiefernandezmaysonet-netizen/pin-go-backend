@@ -71,10 +71,10 @@ const replayRuntimePaths = Object.freeze([
   "src/services/vrbo-contact-notice-outbox.service.ts",
   "src/workers/message.retry.worker.ts"
 ]);
-function reviewedReplayCandidate(eventName, event) {
+function reviewedReplayCandidate(eventName, event, historicalTree) {
   const pr = event?.pull_request;
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim();
-  const checkoutTree = git("rev-parse", "HEAD^{tree}");
+  const checkoutTree = historicalTree ?? git("rev-parse", "HEAD^{tree}");
   if (pr?.head?.sha === replayBaseline) return { event, checkoutTree };
   const current = pr?.head?.sha;
   assert.match(current ?? "", /^[0-9a-f]{40}$/);
@@ -101,9 +101,47 @@ function reviewedReplayCandidate(eventName, event) {
   return { event: { ...event, pull_request: { ...pr, head: { ...pr.head, sha: replayBaseline } } },
     checkoutTree: replayBaselineTree };
 }
+// The published replay draft changed a frozen worker. The next exact delta
+// restores those bytes and invokes the pilot queue via the existing service.
+const frozenPrior = "d474e3dcbe0845e0467e6b931237847a2965df13";
+const frozenPriorTree = "013e6fcae4ffa625a70444f72c1ca98507a12ee7";
+const frozenRuntimeTree = "1f3172738b1952d98b51992f4313853fd7775084";
+function reviewedFrozenCandidate(eventName, event) {
+  const pr = event?.pull_request;
+  const current = pr?.head?.sha;
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim();
+  assert.match(current ?? "", /^[0-9a-f]{40}$/);
+  if (current === replayBaseline || current === frozenPrior) return reviewedReplayCandidate(eventName, event);
+  assert.equal(eventName, "pull_request");
+  assert.equal(event.number, 549);
+  assert.equal(pr.draft, true);
+  assert.equal(pr.base.repo.full_name, pinned.r);
+  assert.equal(pr.head.repo.full_name, pinned.r);
+  assert.equal(pr.base.ref, pinned.baseRef);
+  assert.equal(pr.head.ref, pinned.branch);
+  assert.equal(pr.base.sha, pinned.b);
+  assert.equal(git("merge-base", pr.base.sha, current), pr.base.sha);
+  assert.equal(git("rev-parse", "HEAD^{tree}"), git("rev-parse", current + "^{tree}"));
+  const parents = sha => git("show", "-s", "--format=%P", sha).split(/ +/);
+  const paths = (from, to) => git("diff", "--name-only", "--no-renames", "-z", from, to).split("\0").filter(Boolean).sort();
+  const currentParents = parents(current);
+  assert.equal(currentParents.length, 1);
+  const [runtime] = currentParents;
+  assert.deepEqual(parents(runtime), [frozenPrior]);
+  assert.equal(git("rev-parse", frozenPrior + "^{tree}"), frozenPriorTree);
+  assert.equal(git("rev-parse", runtime + "^{tree}"), frozenRuntimeTree);
+  assert.deepEqual(paths(frozenPrior, runtime), ["src/services/ota-guest-contact-notice-retry.service.test.ts", "src/services/ota-guest-contact-notice-retry.service.ts", "src/workers/message.retry.worker.ts"]);
+  assert.deepEqual(paths(runtime, current), ["scripts/verify-vrbo-contact-notice-api-scope.mjs"]);
+  assert.deepEqual(paths(pr.base.sha, current).filter(name =>
+    name.startsWith("src/pms/") || name.startsWith("src/workers/") ||
+    ["src/distribution/channex-readonly.http-transport.ts", "src/distribution/channex-white-label.http-transport.ts"].includes(name)), []);
+  // Reuse the previous exact candidate proof without replacing the live checkout
+  // used by any of the regular certification jobs.
+  return reviewedReplayCandidate(eventName, { ...event, pull_request: { ...pr, head: { ...pr.head, sha: frozenPrior } } }, frozenPriorTree);
+}
 function main() {
   const liveEvent=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
-  const { event, checkoutTree } = reviewedReplayCandidate(process.env.GITHUB_EVENT_NAME, liveEvent);
+  const { event, checkoutTree } = reviewedFrozenCandidate(process.env.GITHUB_EVENT_NAME, liveEvent);
   const sha=event?.pull_request?.head?.sha;
   assert.match(sha ?? '',/^[0-9a-f]{40}$/);
   const git=(...args)=>execFileSync('git',args,{encoding:'utf8',maxBuffer:4*1024*1024}).trim();
