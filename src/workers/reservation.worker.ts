@@ -1617,6 +1617,7 @@ async function processCheckins(now: Date) {
                 guestPhone:
                   reservation.guestPhone,
                 code: passcodePlain,
+                validFrom: grant.startsAt,
                 validUntil: grant.endsAt,
               });
 
