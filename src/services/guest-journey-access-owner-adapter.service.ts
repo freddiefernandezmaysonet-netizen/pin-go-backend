@@ -296,7 +296,7 @@ async function executeProvisioning(
     return {
       kind: "RETRYABLE",
       errorCode: "ACCESS_PROVISIONING_WINDOW_NOT_OPEN",
-      errorDetail: "The canonical two-hour provisioning window is not open.",
+      errorDetail: "The configured provisioning window is not open.",
       retryAt: new Date(snapshot.checkIn.getTime() - provisionLeadMs),
       outcomeEvidenceFingerprint: evidenceFingerprint(snapshot),
     };

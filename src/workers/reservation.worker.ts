@@ -1,3 +1,4 @@
+import { GUEST_ARRIVAL_LEAD_MS, GUEST_READY_LEAD_MS } from "../services/guest-arrival-window.js";
 import { runHybridFeeCycle } from "../pin-ai/hybrid-fee.service.js";
 import { createHybridFeeStripeProvider } from "../pin-ai/hybrid-fee-stripe.provider.js";
 import { formatPropertyArrivalLocation } from "../services/property-arrival-location.js";
@@ -387,8 +388,6 @@ async function processGuestVerificationReminders(
 async function processPreCheckinMessages(
   now: Date
 ) {
-  const FOUR_HOURS =
-    4 * 60 * 60 * 1000;
 
   let cursor: string | undefined;
   while (true) {
@@ -402,7 +401,7 @@ async function processPreCheckinMessages(
                 checkIn: {
                   gt: now,
                   lte: new Date(
-                    now.getTime() + FOUR_HOURS
+                    now.getTime() + GUEST_ARRIVAL_LEAD_MS
                   ),
                 },
               },
@@ -628,12 +627,13 @@ async function revokeStaffAccess(_assignment: any, _grant: any) {
 
 async function fetchDueCheckins(now: Date) {
   const provisionThrough = new Date(
-    now.getTime() + 2 * 60 * 60 * 1000
+    now.getTime() + GUEST_ARRIVAL_LEAD_MS
   );
 
   return prisma.reservation.findMany({
     where: {
       status: ReservationStatus.ACTIVE,
+      cancelledAt: null,
       paymentState: PaymentState.PAID,
       ...(GUEST_ACCESS_ADMISSION_E14_CONFIG.enabled
         ? {
@@ -1023,6 +1023,37 @@ async function processGuestAccessReleaseRepairs(
   }
 }
 
+// Advance delivery leaves the journey scheduled. Move it to ready at T-2h
+// without programming the lock again or sending another code.
+async function advanceScheduledArrivals(now: Date) {
+  const due = await prisma.accessGrant.findMany({
+    where: {
+      type: AccessGrantType.GUEST, method: AccessMethod.PASSCODE_TIMEBOUND,
+      status: AccessStatus.ACTIVE, endsAt: { gt: now },
+      ttlockKeyboardPwdId: { not: null }, secureAccessCode: { isNot: null },
+      reservation: { is: {
+        status: ReservationStatus.ACTIVE, paymentState: PaymentState.PAID, cancelledAt: null,
+        checkIn: { lte: new Date(now.getTime() + GUEST_READY_LEAD_MS) },
+        checkOut: { gt: now }, guestAccessReleaseStatus: GuestAccessReleaseStatus.RELEASED,
+        guestAccessReleasedAt: { not: null },
+        guestJourney: { is: { currentState: GuestJourneyState.ACCESS_SCHEDULED } },
+      } },
+    },
+    select: { id: true, startsAt: true, endsAt: true,
+      reservation: { select: { id: true, checkIn: true, checkOut: true } } },
+    orderBy: { startsAt: "asc" }, take: BATCH_SIZE,
+  });
+  for (const grant of due) {
+    const r = grant.reservation;
+    if (!r || +grant.startsAt !== +r.checkIn || +grant.endsAt !== +r.checkOut) continue;
+    try {
+      await prisma.$transaction(tx => markGuestJourneyReadyForArrival(tx, r.id, grant.id, now));
+    } catch (error) {
+      errLog("Scheduled arrival transition failed", { accessGrantId: grant.id, error: toErrString(error) });
+    }
+  }
+}
+
 async function processCheckins(now: Date) {
   const reservations =
     await fetchDueCheckins(now);
@@ -1058,6 +1089,9 @@ async function processCheckins(now: Date) {
       ) {
         continue;
       }
+
+      // Never program a stale grant after a stay change.
+      if (+grant.startsAt !== +reservation.checkIn || +grant.endsAt !== +reservation.checkOut) continue;
 
       const accessOwnerInScope =
         isGuestJourneyAccessOwnerScope(
@@ -1334,7 +1368,9 @@ async function processCheckins(now: Date) {
           });
         
         const guestJourneyReadyResult =
-          await prisma.$transaction(
+          reservation.checkIn.getTime() > accessReleasedAt.getTime() + GUEST_READY_LEAD_MS
+          ? { currentState: guestJourneyAccessResult.currentState, transitioned: false }
+          : await prisma.$transaction(
             async (tx) =>
               markGuestJourneyReadyForArrival(
                 tx,
@@ -2783,8 +2819,13 @@ async function tick() {
     }
 
     try {
-      await processCheckins(now);
       await processPreCheckinMessages(now);
+    } catch (e) {
+      errLog("Pre-check-in scan failed", toErrString(e));
+    }
+    try {
+      await processCheckins(now);
+      await advanceScheduledArrivals(now);
     } catch (e) {
       errLog(
         "runCheckins crashed:",

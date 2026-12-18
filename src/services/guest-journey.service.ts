@@ -1,3 +1,4 @@
+import { GUEST_READY_LEAD_MS } from "./guest-arrival-window.js";
 import { isChannexGuestRegistrationExempt } from "./guest-registration-channel.policy";
 import {
   GuestJourneyState,
@@ -735,7 +736,7 @@ export async function markGuestJourneyReadyForArrival(
 
   const readyWindowOpensAt = new Date(
     reservation.checkIn.getTime() -
-      2 * 60 * 60 * 1000
+      GUEST_READY_LEAD_MS
   );
 
   if (now.getTime() < readyWindowOpensAt.getTime()) {

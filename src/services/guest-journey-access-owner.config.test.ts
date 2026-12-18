@@ -7,10 +7,10 @@ import {
   resolveGuestJourneyAccessOwnerConfig,
 } from "./guest-journey-access-owner.config";
 
-test("E8 is fail-closed, scoped, and preserves the two-hour access window", () => {
+test("E8 is fail-closed, scoped, and preserves the 24-hour provisioning window", () => {
   const config = resolveGuestJourneyAccessOwnerConfig({});
   assert.equal(config.enabled, false);
-  assert.equal(config.provisionLeadMs, 2 * 60 * 60 * 1000);
+  assert.equal(config.provisionLeadMs, 24 * 60 * 60 * 1000);
   assert.equal(config.provisionLeadMs, GUEST_JOURNEY_ACCESS_PROVISION_LEAD_MS);
   assert.equal(isGuestJourneyAccessOwnerScope(config, {
     organizationId: "org-1",
