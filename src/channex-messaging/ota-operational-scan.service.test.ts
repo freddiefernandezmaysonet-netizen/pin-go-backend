@@ -91,3 +91,18 @@ test("activation is not attempted until access delivery is accepted", async () =
   assert.ok(calls.includes("GUEST_ACCESS_PASSCODE"));
   assert.ok(!calls.includes("GUEST_APP_ACTIVATION"));
 });
+
+test("24h boundary respects release and excludes earlier delivery", async () => {
+  const at = new Date(+now + 86400000);
+  const stay = { checkIn: at, checkOut: new Date(+at + 86400000) };
+  const f = fixture([
+    { ...row("due"), ...stay },
+    { ...row("early"), ...stay, checkIn: new Date(+at + 1) },
+    { ...row("pending"), ...stay, guestAccessReleaseStatus: "PENDING" },
+  ]);
+  await processOtaOperationalCommunications(f.db, env, now, f.deliver, f.reconcile);
+  assert.ok(f.calls.includes("due:GUEST_ACCESS_PASSCODE"));
+  assert.ok(f.calls.includes("pending:PRECHECKIN"));
+  assert.ok(!f.calls.includes("pending:GUEST_ACCESS_PASSCODE"));
+  assert.ok(!f.calls.some(call => call.startsWith("early:")));
+});

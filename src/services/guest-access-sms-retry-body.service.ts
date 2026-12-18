@@ -25,7 +25,7 @@ export async function buildGuestAccessSmsRetryBody(prisma: PrismaClient, message
     grant.endsAt <= (options.now ?? new Date()) || grant.startsAt.getTime() !== r.checkIn.getTime() || grant.endsAt.getTime() !== r.checkOut.getTime() ||
     !r.guestPhone || r.guestPhone.trim() !== message.to.trim()) throw new Error("ACCESS_SMS_RETRY_EVIDENCE_INVALID");
   return buildGuestPasscodeSmsBody({ code: (options.decrypt ?? decryptAccessCode)(grant.secureAccessCode.accessCodeEnc),
-    validUntil: grant.endsAt, language: resolveGuestLanguage(r.preferredLanguage),
+    validFrom: grant.startsAt, validUntil: grant.endsAt, language: resolveGuestLanguage(r.preferredLanguage),
     arrivalLocation: formatPropertyArrivalLocation(r.property, r.preferredLanguage),
     ...(r.property.timezone ? { timezone: r.property.timezone } : {}),
   });
