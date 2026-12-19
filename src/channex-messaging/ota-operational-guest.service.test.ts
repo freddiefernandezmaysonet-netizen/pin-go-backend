@@ -267,3 +267,27 @@ test("activation timeout never repeats the provider POST", async () => {
   await f.send("GUEST_APP_ACTIVATION");
   assert.equal(f.posts, 1);
 });
+
+for (const source of ["Airbnb", "BookingCom"]) {
+  test(`${source}: at 24 hours send instructions and released code once per thread`, async () => {
+    const f = fixture(source);
+    const r = f.reservation;
+    r.checkOut = r.accessGrants[0].endsAt = new Date(+now + 48 * 3600000);
+    r.checkIn = r.accessGrants[0].startsAt = new Date(+now + 86400001);
+    assert.equal((await f.send("PRECHECKIN"))?.error, "OTA_OPERATIONAL_PRECHECKIN_NOT_DUE");
+    assert.equal(f.posts, 0);
+    r.checkIn = r.accessGrants[0].startsAt = new Date(+now + 86400000);
+    r.accessGrants[0].secureAccessCode.startDate = BigInt(+r.checkIn);
+    r.accessGrants[0].secureAccessCode.endDate = BigInt(+r.checkOut);
+    r.guestAccessReleasedAt = null;
+    assert.equal((await f.send("PRECHECKIN"))?.status, "SENT");
+    assert.equal((await f.send())?.error, "OTA_OPERATIONAL_ACCESS_NOT_RELEASED");
+    assert.doesNotMatch(f.sentTexts[0]!, /987654|guest\/verify/);
+    r.guestAccessReleasedAt = now;
+    assert.equal((await f.send())?.status, "SENT");
+    assert.match(f.sentTexts[1]!, /987654/);
+    await f.send("PRECHECKIN");
+    await f.send();
+    assert.equal(f.posts, 2);
+  });
+}

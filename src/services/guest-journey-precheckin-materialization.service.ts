@@ -50,7 +50,7 @@ export async function materializeScopedPrecheckin(
         subject: getGuestPreCheckinEmailSubject(retryPayload), retryPayload }) : buildPreCheckinMessage({
         guestName: r.guestName, propertyName: r.property.name,
         checkInTime: new Intl.DateTimeFormat(getGuestIntlLocale(language), {
-          timeZone: r.property.timezone ?? "UTC", hour: "2-digit", minute: "2-digit", hour12: true,
+          timeZone: r.property.timezone ?? "UTC", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: true,
         }).format(r.checkIn), arrivalLocation, address, mapsLink, verifyLink: verificationUrl,
         language, arrivalStarted: now >= r.checkIn,
       });

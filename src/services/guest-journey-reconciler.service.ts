@@ -1,3 +1,4 @@
+import { GUEST_READY_LEAD_MS } from "./guest-arrival-window.js";
 import { isChannexGuestRegistrationExempt } from "./guest-registration-channel.policy";
 import {
   GuestJourneyState,
@@ -220,7 +221,7 @@ function stateEffectiveAt(
       return maxDate(
         new Date(
           evidence.reservation.checkIn.getTime() -
-            2 * 60 * 60 * 1000
+            GUEST_READY_LEAD_MS
         ),
         accessReleasedAt(evidence)
       );

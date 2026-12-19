@@ -1,3 +1,4 @@
+import { GUEST_ARRIVAL_LEAD_MS } from "./guest-arrival-window.js";
 import { isInternalDemo } from "./internal-demo-scope";
 import { isGuestOperationalSmsEligible } from "./guest-journey-access-communications-bridge.policy";
 
@@ -21,7 +22,7 @@ export function firstPrecheckinBlockReason(r: FirstPrecheckinReservation, channe
   if (r.status !== "ACTIVE" || r.cancelledAt) return "RESERVATION_INACTIVE";
   if (r.paymentState !== "PAID") return "PAYMENT_NOT_READY";
   if (now >= r.checkOut) return "STAY_ENDED";
-  if (r.checkIn.getTime() - now.getTime() > 4 * 3600000) return "NOT_DUE";
+  if (r.checkIn.getTime() - now.getTime() > GUEST_ARRIVAL_LEAD_MS) return "NOT_DUE";
   if (channel === "email") {
     if (now >= r.checkIn && r.createdAt < r.checkIn) return "EMAIL_WINDOW_CLOSED";
     if (!r.guestEmail?.trim()) return "EMAIL_MISSING";

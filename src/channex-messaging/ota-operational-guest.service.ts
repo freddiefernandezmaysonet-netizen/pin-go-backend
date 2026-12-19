@@ -1,3 +1,4 @@
+import { GUEST_ARRIVAL_LEAD_MS } from "../services/guest-arrival-window.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -70,7 +71,7 @@ export async function deliverOtaOperationalCommunication(
   if (!validId(r.externalId ?? "")) return failure("OTA_OPERATIONAL_BOOKING_ID_INVALID");
   if (!r.property.timezone) return failure("OTA_OPERATIONAL_TIMEZONE_MISSING");
   if (type === "PRECHECKIN" &&
-    (now >= r.checkIn || r.checkIn.getTime() - now.getTime() > 4 * 3600000))
+    (now >= r.checkIn || r.checkIn.getTime() - now.getTime() > GUEST_ARRIVAL_LEAD_MS))
     return failure("OTA_OPERATIONAL_PRECHECKIN_NOT_DUE");
   if (type === "CHECKOUT" &&
     (now < r.checkOut || now.getTime() - r.checkOut.getTime() > 3600000))
