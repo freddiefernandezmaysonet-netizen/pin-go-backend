@@ -1,0 +1,53 @@
+name: Occupancy pricing and isolated ARI delivery
+on:
+  pull_request:
+    paths:
+      - 'src/services/occupancy-*.ts'
+      - 'src/services/direct-booking-pricing.service.ts'
+      - 'src/services/monthly-occupancy.test.mjs'
+      - 'src/scripts/occupancy-rate-evidence.ts'
+      - 'src/workers/automation.worker.ts'
+      - 'prisma/occupancy-rate-window.prisma'
+      - 'prisma/migrations/20261220021500_occupancy_rate_window/migration.sql'
+      - '.github/workflows/occupancy-rate-validation.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-pricing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: occupancy_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d occupancy_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/occupancy_test
+      OCCUPANCY_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/occupancy_test
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare disposable database and apply the exact migration
+        run: |
+          npx prisma generate
+          mkdir -p "$RUNNER_TEMP/pricing-baseline"
+          find prisma -maxdepth 1 -name '*.prisma' ! -name 'occupancy-rate-window.prisma' -exec cp {} "$RUNNER_TEMP/pricing-baseline/" \;
+          npx prisma db push --schema "$RUNNER_TEMP/pricing-baseline" --skip-generate
+          npx prisma db execute --file prisma/migrations/20261220021500_occupancy_rate_window/migration.sql --schema prisma
+      - name: Verify pricing, outbox, retry and read-only receipt checks with synthetic transport
+        run: |
+          node --test src/services/monthly-occupancy.test.mjs
+          node --import tsx --test src/services/occupancy-rate-refresh.database.test.ts
+          node --import tsx --test src/services/occupancy-dispatch.database.test.ts

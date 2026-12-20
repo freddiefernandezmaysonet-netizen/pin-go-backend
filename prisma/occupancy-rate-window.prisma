@@ -1,0 +1,8 @@
+// Last rates requested, not a receipt of delivery from an OTA.
+model OccupancyRateWindow {
+  propertyId     String   @id
+  organizationId String
+  mappingKey     String
+  rates          Json
+  updatedAt      DateTime @updatedAt
+}
