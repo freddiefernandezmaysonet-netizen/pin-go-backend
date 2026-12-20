@@ -164,13 +164,14 @@ export function mountPilotWeb({app,express,origin,activation,js,privateToken}){
  pilotInviteUrl(origin,"0".repeat(48));
  const host=new URL(origin).host;
  const guard=(req,res,next)=>{
-   res.set({"Cache-Control":"private, no-store","Referrer-Policy":req.path.startsWith("/activar/")?"same-origin":"no-referrer","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
+   res.set({"Cache-Control":"private, no-store","Referrer-Policy":(req.path==="/activar"||req.path.startsWith("/activar/"))?"same-origin":"no-referrer","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
    if(req.get("host")!==host||(req.method==="POST"&&req.get("origin")!==origin))return res.sendStatus(404);
    next();
  };
  const tokenOf=req=>privateToken??(/^[a-f0-9]{48}$/.test(req.params.token)?req.params.token:null);
  app.get(privateToken?"/activar":"/activar/:token",guard,async(req,res)=>{
    try{const token=tokenOf(req);if(!token||!await activation.preview(token))return privateToken?res.redirect("/login"):res.sendStatus(410);
+   if(privateToken)return res.send(shell('<h1>Activar cuenta de prueba</h1><form id="activation" method="post" action="/activar"><fieldset disabled><label>Correo <input type="email" name="email" value="limpieza101@example.invalid" readonly autocomplete="username" required></label><label>Contraseña nueva <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><button>Activar cuenta</button></fieldset></form><p role="status" id="notice">Cargando acceso seguro…</p><noscript>Activa JavaScript para continuar.</noscript>',true));
    res.send(shell('<h1>Activar cuenta de prueba</h1><form method="post"><label>Correo <input type="email" name="email" autocomplete="username" required></label><label>Contraseña nueva <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><button>Activar cuenta</button></form>'));
    }catch{return res.sendStatus(410);}
  });
@@ -188,6 +189,27 @@ PILOT_FILE_END
 cat > src/auth/portal-client.js <<'PILOT_FILE_END'
 "use strict";
 (async()=>{
+ const activation=document.querySelector("#activation");
+ if(activation){
+   const group=activation.querySelector("fieldset"), notice=document.querySelector("#notice");
+   let busy=false;
+   activation.addEventListener("submit",async event=>{
+     event.preventDefault();
+     if(busy)return;
+     const data=new URLSearchParams(new FormData(activation));
+     busy=true;group.disabled=true;notice.textContent="Activando cuenta…";
+     try{
+       const response=await fetch("/activar",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:data,credentials:"same-origin",redirect:"error",referrerPolicy:"same-origin"});
+       if(!response.ok)throw Error("ACTIVATION_FAILED");
+       activation.reset();location.replace("/login");
+     }catch{
+       notice.textContent="No se pudo activar la cuenta. Revisa la contraseña y vuelve a intentarlo.";
+       group.disabled=false;busy=false;
+     }
+   });
+   group.disabled=false;notice.textContent="Crea una contraseña de al menos 12 caracteres solo para esta prueba.";
+   return;
+ }
  const login=document.querySelector("#login"), mfa=document.querySelector("#mfa"), notice=document.querySelector("#notice");
  const post=async(path,body)=>{
    const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),credentials:"same-origin",redirect:"error"});
