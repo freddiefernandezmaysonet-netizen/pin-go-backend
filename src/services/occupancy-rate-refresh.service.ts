@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { resolveChannexAriMapping } from "../pms/outbound/channex-ari-mapping.service";
 import { CHANNEX_ARI_FULL_SYNC_DAYS } from "../pms/outbound/channex-ari-lifecycle.policy";
 import { createChannexAriOutboxEvent } from "../pms/outbound/channex-ari-outbox.service";
@@ -6,6 +6,67 @@ import {
   calculateDirectBookingPricingWithDependencies,
   propertyDayOrdinal,
 } from "./direct-booking-pricing.service";
+
+type TargetState = "connected" | "sync_pending" | "unavailable";
+
+// Channel availability is distinct from the local Full Sync qualification.
+// Never promote a connection or call the provider from this periodic task.
+export async function occupancyTargetState(
+  tx: Prisma.TransactionClient,
+  propertyId: string,
+  organizationId: string,
+  mapping: Awaited<ReturnType<typeof resolveChannexAriMapping>>,
+): Promise<TargetState> {
+  const distribution = await tx.distributionProperty.findFirst({
+    where: {
+      propertyId, organizationId, platform: "CHANNEX", provisioningStatus: "READY",
+      externalPropertyId: mapping.channexPropertyId,
+      externalPrimaryRoomTypeId: mapping.externalRoomTypeId,
+      externalPrimaryRatePlanId: mapping.channexRatePlanId,
+    },
+    select: { otaChannelConnections: {
+      where: {
+        propertyId, organizationId, disconnectedAt: null, externalConnectionId: { not: null },
+        status: { in: ["ACTIVE", "DEGRADED", "READINESS_CHECK"] },
+      },
+      select: {
+        id: true, provider: true, status: true, externalConnectionId: true,
+        lastLifecycleEventType: true, lastLifecycleOccurredAt: true,
+        authorizationReadiness: true, mappingReadiness: true, distributionReadiness: true,
+      },
+    } },
+  });
+  const candidates = (distribution?.otaChannelConnections ?? []).filter(c =>
+    c.externalConnectionId?.trim() &&
+    !["disconnect_channel", "disconnect_listing", "deactivate_channel"].includes(c.lastLifecycleEventType ?? "") &&
+    ![c.authorizationReadiness, c.mappingReadiness, c.distributionReadiness].includes("BLOCKED"));
+  if (candidates.some(c => c.status === "ACTIVE" && c.distributionReadiness === "READY")) {
+    return "connected";
+  }
+  for (const c of candidates) {
+    // Read the most recent check, including negative results. Never search
+    // backwards for a success that may predate a disconnect or remapping.
+    const last = await tx.apmsAuditEntry.findFirst({
+      where: {
+        propertyId, organizationId, entityId: c.id, entityType: "DISTRIBUTION",
+        engine: "OTA_DISTRIBUTION", eventType: "DECISION_APPLIED",
+        summary: "Canonical OTA readiness reconciled from exact Channex evidence",
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { metadata: true, createdAt: true },
+    });
+    if (!last || (c.lastLifecycleOccurredAt && last.createdAt < c.lastLifecycleOccurredAt)) continue;
+    const m = last.metadata as Prisma.JsonObject | null;
+    const v = m?.channelVerification as Prisma.JsonObject | undefined;
+    if (m?.provider === c.provider && m.resolvedExternalConnectionId === c.externalConnectionId &&
+        m.externalPropertyId === mapping.channexPropertyId &&
+        m.externalRoomTypeId === mapping.externalRoomTypeId &&
+        m.externalRatePlanId === mapping.channexRatePlanId &&
+        v?.identityVerified === true && v.activeState === true &&
+        v.connectedEvidenceVerified === true && v.mappingVerified === true) return "sync_pending";
+  }
+  return "unavailable";
+}
 
 // Discover newly eligible properties each tick. Revisit old checkpoints once
 // after deactivation so reactivation starts with a clean window.
@@ -16,6 +77,10 @@ export async function occupancyRefreshIds(db: PrismaClient) {
         status: "ACTIVE", distributionEnabled: true, distributionStatus: "ACTIVE",
         dynamicPricingEnabled: true, occupancyPricingEnabled: true,
         occupancyLookaheadDays: { gt: 0 },
+        otaChannelConnections: { some: {
+          status: { in: ["ACTIVE", "DEGRADED", "READINESS_CHECK"] }, disconnectedAt: null,
+          externalConnectionId: { not: null },
+        } },
       },
       select: { id: true },
     }),
@@ -51,6 +116,10 @@ export async function refreshOccupancyRates(db: PrismaClient, propertyId: string
 
     const { organizationId } = property;
     const mapping = await resolveChannexAriMapping(tx, { organizationId, propertyId });
+    if (await occupancyTargetState(tx, propertyId, organizationId, mapping) === "unavailable") {
+      await tx.occupancyRateWindow.deleteMany({ where: { propertyId, organizationId } });
+      return "no_channel";
+    }
     const mappingKey = JSON.stringify([mapping.connectionId, mapping.listingId,
       mapping.channexPropertyId, mapping.externalRoomTypeId, mapping.channexRatePlanId]);
     const previous = await tx.occupancyRateWindow.findUnique({ where: { propertyId } });

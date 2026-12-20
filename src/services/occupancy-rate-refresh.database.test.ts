@@ -35,6 +35,9 @@ test("rate-only requests follow occupancy changes and local rollover", { skip: !
       await db.propertyNightlyRate.deleteMany({ where: { propertyId } });
       await db.pmsListing.deleteMany({ where: { propertyId } });
       await db.pmsConnection.deleteMany({ where: { organizationId } });
+      await db.apmsAuditEntry.deleteMany({ where: { propertyId } });
+      await db.otaChannelConnection.deleteMany({ where: { propertyId } });
+      await db.distributionProperty.deleteMany({ where: { propertyId } });
       await db.property.deleteMany({ where: { id: propertyId } });
       await db.organization.deleteMany({ where: { id: organizationId } });
     } finally { await db.$disconnect(); }
@@ -47,7 +50,7 @@ test("rate-only requests follow occupancy changes and local rollover", { skip: !
     occupancyLowThresholdPercent: 20, occupancyLowAdjustmentPercent: -10,
     occupancyHighThresholdPercent: 80, occupancyHighAdjustmentPercent: 20,
   } });
-  assert.ok((await occupancyRefreshIds(db)).includes(propertyId));
+  assert.ok(!(await occupancyRefreshIds(db)).includes(propertyId));
   await assert.rejects(refresh(), /CONNECTION_NOT_FOUND/);
   assert.equal((await events()).length, 0);
   const connection = await db.pmsConnection.create({ data: { organizationId, provider: "CHANNEX" } });
@@ -55,6 +58,49 @@ test("rate-only requests follow occupancy changes and local rollover", { skip: !
     connectionId: connection.id, propertyId, externalListingId: "test-room",
     metadata: { provider: "CHANNEX", channexPropertyId: "test-property", channexRatePlanId: "test-rate" },
   } });
+  assert.equal(await refresh(), "no_channel");
+  assert.equal((await events()).length, 0);
+  const distribution = await db.distributionProperty.create({ data: {
+    propertyId, organizationId, provisioningStatus: "READY", externalPropertyId: "test-property",
+    externalPrimaryRoomTypeId: "test-room", externalPrimaryRatePlanId: "test-rate",
+  } });
+  const channel = await db.otaChannelConnection.create({ data: {
+    organizationId, propertyId, distributionPropertyId: distribution.id, provider: "AIRBNB",
+    externalConnectionId: "test-channel", status: "READINESS_CHECK",
+    distributionReadiness: "IN_PROGRESS", authorizationReadiness: "READY", mappingReadiness: "READY",
+  } });
+  assert.ok((await occupancyRefreshIds(db)).includes(propertyId));
+  assert.equal(await refresh(), "no_channel");
+  const direct = await calculateDirectBookingPricingWithDependencies({
+    propertyId, checkIn: date("2027-02-01"), checkOut: date("2027-02-02"), includeAuditEntries: false,
+  }, { db, now: () => now });
+  assert.equal(direct.nightlyRates[0]?.rate, 90);
+  let seq = 0;
+  const observe = async (active: boolean, ratePlan = "test-rate") => db.apmsAuditEntry.create({ data: {
+    organizationId, propertyId, entityId: channel.id, entityType: "DISTRIBUTION",
+    engine: "OTA_DISTRIBUTION", eventType: "DECISION_APPLIED", status: "SUCCESS",
+    decisionId: randomUUID(), createdAt: new Date(+now + ++seq * 1000),
+    summary: "Canonical OTA readiness reconciled from exact Channex evidence",
+    metadata: { provider: "AIRBNB", resolvedExternalConnectionId: "test-channel",
+      externalPropertyId: "test-property", externalRoomTypeId: "test-room", externalRatePlanId: ratePlan,
+      channelVerification: { identityVerified: true, activeState: active,
+        connectedEvidenceVerified: active, mappingVerified: true } },
+  } });
+  await observe(true, "wrong-rate");
+  assert.equal(await refresh(), "no_channel");
+  await observe(true);
+  await observe(false);
+  assert.equal(await refresh(), "no_channel");
+  await observe(true);
+  const change = (data: import("@prisma/client").Prisma.OtaChannelConnectionUpdateInput) =>
+    db.otaChannelConnection.update({ where: { id: channel.id }, data });
+  await change({ lastLifecycleOccurredAt: new Date(+now + 4500), lastLifecycleEventType: "updated_channel" });
+  assert.equal(await refresh(), "no_channel");
+  await observe(true);
+  await change({ lastLifecycleEventType: "deactivate_channel" });
+  assert.equal(await refresh(), "no_channel");
+  await change({ lastLifecycleEventType: "updated_channel" });
+  assert.equal((await events()).length, 0);
   await db.propertyNightlyRate.create({ data: { propertyId, date: date("2027-02-16"), rate: 190 } });
   await Promise.all([refresh(), refresh()]);
   const initial = await events();
@@ -105,11 +151,20 @@ test("rate-only requests follow occupancy changes and local rollover", { skip: !
     assert.deepEqual(e.changedFields, ["rate"]);
     assert.ok(!e.dateKeys.includes("2027-02-16"));
   }
+  await change({ status: "DEGRADED" });
+  assert.equal(await refresh(new Date("2027-02-02T04:00Z")), "unchanged");
+  await change({ status: "DISCONNECTED", disconnectedAt: new Date() });
+  assert.equal(await refresh(), "no_channel");
+  assert.equal(await db.occupancyRateWindow.count({ where: { propertyId } }), 0);
+  assert.ok(!(await occupancyRefreshIds(db)).includes(propertyId));
+  await change({ status: "ACTIVE", disconnectedAt: null, distributionReadiness: "READY" });
+  assert.equal(await refresh(), "queued");
+  assert.equal(await refresh(), "unchanged");
   await db.property.update({ where: { id: propertyId }, data: { occupancyPricingEnabled: false } });
   assert.ok((await occupancyRefreshIds(db)).includes(propertyId));
   assert.equal(await refresh(), "disabled");
   assert.ok(!(await occupancyRefreshIds(db)).includes(propertyId));
   await db.property.update({ where: { id: propertyId }, data: { occupancyPricingEnabled: true, distributionEnabled: false } });
   assert.ok(!(await occupancyRefreshIds(db)).includes(propertyId));
-  assert.equal((await events()).length, 5);
+  assert.equal((await events()).length, 6);
 });

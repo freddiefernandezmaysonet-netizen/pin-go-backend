@@ -38,6 +38,9 @@ test("isolated rate delivery: 429, retry, task evidence and no duplicate", { ski
       await db.propertyNightlyRate.deleteMany({ where: { propertyId } });
       await db.pmsListing.deleteMany({ where: { propertyId } });
       await db.pmsConnection.deleteMany({ where: { organizationId } });
+      await db.apmsAuditEntry.deleteMany({ where: { propertyId } });
+      await db.otaChannelConnection.deleteMany({ where: { propertyId } });
+      await db.distributionProperty.deleteMany({ where: { propertyId } });
       await db.property.deleteMany({ where: { id: propertyId } });
       await db.organization.deleteMany({ where: { id: organizationId } });
     } finally { await db.$disconnect(); }
@@ -59,6 +62,17 @@ test("isolated rate delivery: 429, retry, task evidence and no duplicate", { ski
   await db.pmsListing.create({ data: {
     connectionId: connection.id, propertyId, externalListingId: "test-room",
     metadata: { provider: "CHANNEX", channexPropertyId: "test-property", channexRatePlanId: "test-rate" },
+  } });
+  assert.equal(await refresh(), "no_channel");
+  assert.equal((await events()).length, 0);
+  const distribution = await db.distributionProperty.create({ data: {
+    propertyId, organizationId, provisioningStatus: "READY", externalPropertyId: "test-property",
+    externalPrimaryRoomTypeId: "test-room", externalPrimaryRatePlanId: "test-rate",
+  } });
+  await db.otaChannelConnection.create({ data: {
+    organizationId, propertyId, distributionPropertyId: distribution.id, provider: "AIRBNB",
+    externalConnectionId: "test-channel", status: "ACTIVE",
+    distributionReadiness: "READY", authorizationReadiness: "READY", mappingReadiness: "READY",
   } });
   await db.propertySeason.create({ data: { propertyId, name: "Winter Peak", startMonth: 12,
     startDay: 15, endMonth: 4, endDay: 7, adjustmentPercent: 15 } });
