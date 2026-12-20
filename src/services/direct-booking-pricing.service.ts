@@ -13,6 +13,7 @@ type CalculateDirectBookingPricingInput = {
   selectedAmenityIds?: string[];
   excludeReservationId?: string;
   includeAuditEntries?: boolean;
+  includeOccupancyDetails?: boolean;
 };
 
 function toMoney(value: unknown) {
@@ -49,6 +50,20 @@ function createPricingDecisionStep(input: {
   };
 }
 
+function propertyToday(now: Date, timezone: string | null): Date {
+  const localDate = (timeZone: string) =>
+    new Intl.DateTimeFormat("sv-SE", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(now);
+  const fallback = "America/Puerto_Rico";
+  try {
+    return new Date(localDate(timezone?.trim() || fallback) + "T00:00:00Z");
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return new Date(localDate(fallback) + "T00:00:00Z");
+  }
+}
+
 export async function calculateDirectBookingPricing(
   input: CalculateDirectBookingPricingInput
 ) {
@@ -58,6 +73,7 @@ export async function calculateDirectBookingPricing(
     where: { id: input.propertyId },
     select: {
       id: true,
+      timezone: true,
       baseNightlyRate: true,
       minimumNightlyRate: true,
       maximumNightlyRate: true,
@@ -163,41 +179,6 @@ holidayPricings: {
     throw new Error("Invalid number of nights");
   }
 
-const occupancyReservations = await prisma.reservation.findMany({
-  where: {
-    propertyId: input.propertyId,
-    status: "ACTIVE",
-    ...(input.excludeReservationId
-      ? { id: { not: input.excludeReservationId } }
-      : {}),
-    checkIn: {
-      lt: startOfUtcDay(input.checkOut),
-    },
-    checkOut: {
-      gt: startOfUtcDay(input.checkIn),
-    },
-  },
-  select: {
-    checkIn: true,
-    checkOut: true,
-  },
-});
-
-const occupancyBlockedDates = await prisma.propertyBlockedDate.findMany({
-  where: {
-    propertyId: input.propertyId,
-    startDate: {
-      lt: startOfUtcDay(input.checkOut),
-    },
-    endDate: {
-      gt: startOfUtcDay(input.checkIn),
-    },
-  },
-  select: {
-    startDate: true,
-    endDate: true,
-  },
-});
 
   const fallbackNightlyRate = toMoney(property.baseNightlyRate);
  const minimumNightlyRate =
@@ -333,35 +314,61 @@ function createLeadTimeDecision(
   });
 }
 
-function getOccupancyPercent() {
-  if (!Number.isFinite(occupancyLookaheadDays) || occupancyLookaheadDays <= 0) {
-    return null;
-  }
+// Dates in the calendar are date keys. Only "today" depends on the property clock.
+const occupancyEnabled = dynamicPricingEnabled && occupancyPricingEnabled &&
+  Number.isInteger(occupancyLookaheadDays) && occupancyLookaheadDays > 0;
+const today = occupancyEnabled ? propertyToday(new Date(), property.timezone) : null;
+const windowEnd = today && addDays(today, occupancyLookaheadDays);
+const stayStart = startOfUtcDay(input.checkIn);
+const stayEnd = addDays(stayStart, nights);
+const occupiedByMonth = new Map<string, Set<string>>();
 
-  const today = startOfUtcDay(new Date());
-  const lookaheadEnd = addDays(today, occupancyLookaheadDays);
-
-  const occupiedDates = new Set<string>();
-
-  for (const reservation of occupancyReservations) {
-    const start = startOfUtcDay(reservation.checkIn);
-    const end = startOfUtcDay(reservation.checkOut);
-
-    for (
-      let cursor = start;
-      cursor < end && cursor < lookaheadEnd;
-      cursor = addDays(cursor, 1)
-    ) {
-      if (cursor >= today) {
-        occupiedDates.add(toDateKey(cursor));
+if (today && windowEnd) {
+  // Dashboard explanations also show the month outside the adjustment window.
+  const from = input.includeOccupancyDetails || stayStart >= today ? stayStart : today;
+  const until = input.includeOccupancyDetails || stayEnd <= windowEnd ? stayEnd : windowEnd;
+  if (from < until) {
+    const first = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1));
+    const lastNight = addDays(until, -1);
+    const after = new Date(Date.UTC(lastNight.getUTCFullYear(), lastNight.getUTCMonth() + 1, 1));
+    const reservations = await prisma.reservation.findMany({
+      where: {
+        propertyId: input.propertyId,
+        status: "ACTIVE",
+        ...(input.excludeReservationId ? { id: { not: input.excludeReservationId } } : {}),
+        checkIn: { lt: after },
+        checkOut: { gt: first },
+      },
+      select: { checkIn: true, checkOut: true },
+    });
+    for (const reservation of reservations) {
+      const start = startOfUtcDay(reservation.checkIn);
+      const end = startOfUtcDay(reservation.checkOut);
+      for (let day = start < first ? first : start; day < end && day < after; day = addDays(day, 1)) {
+        const key = toDateKey(day);
+        const month = key.slice(0, 7);
+        const booked = occupiedByMonth.get(month) ?? new Set<string>();
+        booked.add(key);
+        occupiedByMonth.set(month, booked);
       }
     }
   }
-
-  return toMoney((occupiedDates.size / occupancyLookaheadDays) * 100);
 }
 
-const occupancyPercent = getOccupancyPercent();
+function occupancyForNight(date: Date) {
+  if (!today || !windowEnd) return null;
+  const inWindow = date >= today && date < windowEnd;
+  if (!inWindow && !input.includeOccupancyDetails) return null;
+  const month = toDateKey(date).slice(0, 7);
+  const booked = occupiedByMonth.get(month)?.size ?? 0;
+  const days = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  // Same whole percentage as Property Calendar. Blocks are not reservations.
+  return {
+    month, booked, days, percent: Math.round((booked / days) * 100),
+    inWindow, windowDays: occupancyLookaheadDays,
+    low: occupancyLowThresholdPercent, high: occupancyHighThresholdPercent,
+  };
+}
 
 function isDateInSeason(date: Date, season: {
   startMonth: number;
@@ -472,31 +479,7 @@ function createHolidayDecision(rate: number, date: Date): PricingDecisionStep | 
   });
 }
 
-function applyOccupancyRule(rate: number) {
-  if (!dynamicPricingEnabled) return rate;
-  if (!occupancyPricingEnabled) return rate;
-  if (occupancyPercent === null) return rate;
-
-  if (
-    occupancyLowThresholdPercent !== null &&
-    occupancyLowAdjustmentPercent !== null &&
-    occupancyPercent <= occupancyLowThresholdPercent
-  ) {
-    return toMoney(rate * (1 + occupancyLowAdjustmentPercent / 100));
-  }
-
-  if (
-    occupancyHighThresholdPercent !== null &&
-    occupancyHighAdjustmentPercent !== null &&
-    occupancyPercent >= occupancyHighThresholdPercent
-  ) {
-    return toMoney(rate * (1 + occupancyHighAdjustmentPercent / 100));
-  }
-
-  return rate;
-}
-
-function createOccupancyDecision(rate: number): PricingDecisionStep | null {
+function createOccupancyDecision(rate: number, occupancyPercent: number | null): PricingDecisionStep | null {
   if (!dynamicPricingEnabled) return null;
   if (!occupancyPricingEnabled) return null;
   if (occupancyPercent === null) return null;
@@ -633,7 +616,12 @@ const nightlyRates = stayDates.map((date) => {
     }),
   ];
 
-  let currentRate = baseRateForDate;
+    const occupancy = override ? null : occupancyForNight(date);
+    if (input.includeOccupancyDetails && occupancy && pricingBreakdown[0]) {
+      pricingBreakdown[0].metadata = { ...pricingBreakdown[0].metadata, occupancy };
+    }
+
+    let currentRate = baseRateForDate;
 
   if (!override) {
     const seasonalDecision = createSeasonalDecision(currentRate, date);
@@ -650,7 +638,7 @@ const nightlyRates = stayDates.map((date) => {
       currentRate = holidayDecision.newValue;
     }
 
-    const occupancyDecision = createOccupancyDecision(currentRate);
+    const occupancyDecision = createOccupancyDecision(currentRate, occupancy?.inWindow ? occupancy.percent : null);
 
     if (occupancyDecision) {
       pricingBreakdown.push(occupancyDecision);
