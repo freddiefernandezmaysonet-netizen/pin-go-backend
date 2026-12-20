@@ -2622,6 +2622,7 @@ dashboardPropertiesRouter.get(
         propertyId,
         checkIn,
         checkOut,
+        includeOccupancyDetails: true,
       });
 
       return res.json({
