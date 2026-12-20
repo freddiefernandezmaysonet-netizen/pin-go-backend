@@ -238,38 +238,13 @@ async function tick() {
   }
 }
 
-let refreshingRates = false;
-
-async function refreshRates() {
-  if (refreshingRates || shuttingDown) return;
-  refreshingRates = true;
-  try {
-    const { refreshOccupancyRates, occupancyRefreshIds } = await import("../services/occupancy-rate-refresh.service.ts");
-    for (const propertyId of await occupancyRefreshIds(prisma)) {
-      if (shuttingDown) break;
-      try {
-        const outcome = await refreshOccupancyRates(prisma, propertyId);
-        if (outcome === "queued") log("occupancy rates queued", { propertyId });
-      } catch (error) {
-        errLog("occupancy rate refresh failed", { propertyId, type: (error as Error)?.name });
-      }
-    }
-  } catch {
-    errLog("occupancy rate discovery failed");
-  } finally {
-    refreshingRates = false;
-  }
-}
-
 export async function startAutomationWorker() {
   log("starting...");
 
-  void refreshRates();
   await tick();
 
   const interval = setInterval(() => {
     void tick();
-    void refreshRates();
   }, INTERVAL_MS);
 
   const shutdown = async (signal: string) => {
