@@ -109,3 +109,16 @@ test("leap February uses 29 nights and calendar rounding", async t => {
   assert.equal(occupancy.percent, 21);
   assert.equal(night.rate, 183);
 });
+
+test("one local night only, even after UTC midnight and with explicit civil dates", async t => {
+  setup(t, "2027-02-16T02:00Z");
+  Object.assign(property, { seasonalPricingEnabled: false, baseNightlyRate: 100,
+    occupancyPricingEnabled: false, leadTimePricingEnabled: true,
+    leadTimeLastMinuteDays: 1, leadTimeLastMinutePercent: -10 });
+  const nights = await price("2027-02-15", "2027-02-17");
+  assert.deepEqual(nights.map(n => n.rate), [90, 100]);
+  const local = await price("2027-02-16", "2027-02-18", {
+    stayDateKeys: { checkIn: "2027-02-15", checkOut: "2027-02-17" },
+  });
+  assert.deepEqual(local.map(n => [n.date, n.rate]), [["2027-02-15", 90], ["2027-02-16", 100]]);
+});
