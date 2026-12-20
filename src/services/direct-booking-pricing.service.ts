@@ -325,62 +325,7 @@ function createLeadTimeDecision(
 // Dates in the calendar are date keys. Only "today" depends on the property clock.
 const occupancyEnabled = dynamicPricingEnabled && occupancyPricingEnabled &&
   Number.isInteger(occupancyLookaheadDays) && occupancyLookaheadDays > 0;
-// Pilot releases keep the deployed calculation for non-enrolled properties.
-const enrolled = process.env.OCCUPANCY_RATE_PROPERTY_IDS?.split(",")
-  .some(value => value.trim() === input.propertyId) ?? false;
-async function legacyOccupancy() {
-  const occupancyReservations = await db.reservation.findMany({
-    where: {
-      propertyId: input.propertyId,
-      status: "ACTIVE",
-      ...(input.excludeReservationId
-        ? { id: { not: input.excludeReservationId } }
-        : {}),
-      checkIn: {
-        lt: startOfUtcDay(input.checkOut),
-      },
-      checkOut: {
-        gt: startOfUtcDay(input.checkIn),
-      },
-    },
-    select: {
-      checkIn: true,
-      checkOut: true,
-    },
-  });
-  
-  function getOccupancyPercent() {
-    if (!Number.isFinite(occupancyLookaheadDays) || occupancyLookaheadDays <= 0) {
-      return null;
-    }
-  
-    const today = startOfUtcDay(new Date());
-    const lookaheadEnd = addDays(today, occupancyLookaheadDays);
-  
-    const occupiedDates = new Set<string>();
-  
-    for (const reservation of occupancyReservations) {
-      const start = startOfUtcDay(reservation.checkIn);
-      const end = startOfUtcDay(reservation.checkOut);
-  
-      for (
-        let cursor = start;
-        cursor < end && cursor < lookaheadEnd;
-        cursor = addDays(cursor, 1)
-      ) {
-        if (cursor >= today) {
-          occupiedDates.add(toDateKey(cursor));
-        }
-      }
-    }
-  
-    return toMoney((occupiedDates.size / occupancyLookaheadDays) * 100);
-  }
-  
-  return getOccupancyPercent();
-}
-const previousPercent = !enrolled && occupancyEnabled ? await legacyOccupancy() : null;
-const today = enrolled && occupancyEnabled ? new Date(propertyDayOrdinal(pricingTime, property.timezone)) : null;
+const today = occupancyEnabled ? new Date(propertyDayOrdinal(pricingTime, property.timezone)) : null;
 const windowEnd = today && addDays(today, occupancyLookaheadDays);
 const stayStart = startOfUtcDay(nightRangeStart);
 const stayEnd = addDays(stayStart, nights);
@@ -680,7 +625,7 @@ const nightlyRates = stayDates.map((date) => {
   ];
 
     const occupancy = override ? null : occupancyForNight(date);
-    if (enrolled && occupancyEnabled && !override && pricingBreakdown[0]) {
+    if (occupancyEnabled && !override && pricingBreakdown[0]) {
       pricingBreakdown[0].metadata = { ...pricingBreakdown[0].metadata, monthlyOccupancy: true };
     }
     if (input.includeOccupancyDetails && occupancy && pricingBreakdown[0]) {
@@ -704,7 +649,7 @@ const nightlyRates = stayDates.map((date) => {
       currentRate = holidayDecision.newValue;
     }
 
-    const occupancyDecision = createOccupancyDecision(currentRate, enrolled ? (occupancy?.inWindow ? occupancy.percent : null) : previousPercent);
+    const occupancyDecision = createOccupancyDecision(currentRate, occupancy?.inWindow ? occupancy.percent : null);
 
     if (occupancyDecision) {
       pricingBreakdown.push(occupancyDecision);
