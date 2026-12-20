@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { refreshOccupancyRates } from "./occupancy-rate-refresh.service";
+import { refreshOccupancyRates, occupancyRefreshIds } from "./occupancy-rate-refresh.service";
 
 import { buildChannexAriCoalescingPlan } from "../pms/outbound/channex-ari-coalescing.policy";
 import { resolveChannexAriMapping } from "../pms/outbound/channex-ari-mapping.service";
@@ -47,6 +47,7 @@ test("rate-only requests follow occupancy changes and local rollover", { skip: !
     occupancyLowThresholdPercent: 20, occupancyLowAdjustmentPercent: -10,
     occupancyHighThresholdPercent: 80, occupancyHighAdjustmentPercent: 20,
   } });
+  assert.ok((await occupancyRefreshIds(db)).includes(propertyId));
   await assert.rejects(refresh(), /CONNECTION_NOT_FOUND/);
   assert.equal((await events()).length, 0);
   const connection = await db.pmsConnection.create({ data: { organizationId, provider: "CHANNEX" } });
@@ -105,6 +106,10 @@ test("rate-only requests follow occupancy changes and local rollover", { skip: !
     assert.ok(!e.dateKeys.includes("2027-02-16"));
   }
   await db.property.update({ where: { id: propertyId }, data: { occupancyPricingEnabled: false } });
+  assert.ok((await occupancyRefreshIds(db)).includes(propertyId));
   assert.equal(await refresh(), "disabled");
+  assert.ok(!(await occupancyRefreshIds(db)).includes(propertyId));
+  await db.property.update({ where: { id: propertyId }, data: { occupancyPricingEnabled: true, distributionEnabled: false } });
+  assert.ok(!(await occupancyRefreshIds(db)).includes(propertyId));
   assert.equal((await events()).length, 5);
 });
