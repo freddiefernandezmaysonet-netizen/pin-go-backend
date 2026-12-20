@@ -7,6 +7,7 @@ on:
       - 'src/services/monthly-occupancy.test.mjs'
       - 'src/scripts/occupancy-rate-evidence.ts'
       - 'src/workers/automation.worker.ts'
+      - 'src/workers/distribution-occupancy.process*.ts'
       - 'prisma/occupancy-rate-window.prisma'
       - 'prisma/migrations/20261220021500_occupancy_rate_window/migration.sql'
       - '.github/workflows/occupancy-rate-validation.yml'
@@ -51,3 +52,5 @@ jobs:
           node --test src/services/monthly-occupancy.test.mjs
           node --import tsx --test src/services/occupancy-rate-refresh.database.test.ts
           node --import tsx --test src/services/occupancy-dispatch.database.test.ts
+          node --import tsx --test src/workers/distribution-occupancy.process.test.ts
+          npm run test:channex-certified-core-freeze
