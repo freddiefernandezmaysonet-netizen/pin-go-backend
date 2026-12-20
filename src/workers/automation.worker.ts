@@ -238,13 +238,41 @@ async function tick() {
   }
 }
 
+// Explicit rollout list. An unset/empty value schedules no pricing work.
+const occupancyIds = [...new Set((process.env.OCCUPANCY_RATE_PROPERTY_IDS ?? "")
+  .split(",").map(value => value.trim()).filter(Boolean))];
+let refreshingRates = false;
+
+async function refreshRates() {
+  if (refreshingRates || shuttingDown || !occupancyIds.length) return;
+  refreshingRates = true;
+  try {
+    const { refreshOccupancyRates } = await import("../services/occupancy-rate-refresh.service.ts");
+    for (const propertyId of occupancyIds) {
+      if (shuttingDown) break;
+      try {
+        const outcome = await refreshOccupancyRates(prisma, propertyId);
+        if (outcome === "queued") log("occupancy rates queued", { propertyId });
+      } catch (error) {
+        errLog("occupancy rate refresh failed", { propertyId, type: (error as Error)?.name });
+      }
+    }
+  } catch {
+    errLog("occupancy rate module unavailable");
+  } finally {
+    refreshingRates = false;
+  }
+}
+
 export async function startAutomationWorker() {
   log("starting...");
 
+  void refreshRates();
   await tick();
 
   const interval = setInterval(() => {
     void tick();
+    void refreshRates();
   }, INTERVAL_MS);
 
   const shutdown = async (signal: string) => {
