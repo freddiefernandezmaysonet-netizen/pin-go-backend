@@ -7,6 +7,23 @@ import {
   propertyDayOrdinal,
 } from "./direct-booking-pricing.service";
 
+// Discover newly eligible properties each tick. Revisit old checkpoints once
+// after deactivation so reactivation starts with a clean window.
+export async function occupancyRefreshIds(db: PrismaClient) {
+  const [active, previous] = await Promise.all([
+    db.property.findMany({
+      where: {
+        status: "ACTIVE", distributionEnabled: true, distributionStatus: "ACTIVE",
+        dynamicPricingEnabled: true, occupancyPricingEnabled: true,
+        occupancyLookaheadDays: { gt: 0 },
+      },
+      select: { id: true },
+    }),
+    db.occupancyRateWindow.findMany({ select: { propertyId: true } }),
+  ]);
+  return [...new Set([...active.map(p => p.id), ...previous.map(p => p.propertyId)])];
+}
+
 // The existing dispatcher owns delivery, retries and channel credentials.
 // Serialize only concurrent producers for this property. The checkpoint and
 // the request commit together. Re-reading current rates covers missed ticks.
