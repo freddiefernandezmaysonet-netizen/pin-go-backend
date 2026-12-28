@@ -22,8 +22,9 @@ test("PostgreSQL: settings, preview, subtotal pricing and paid snapshot retentio
     taxes: { create: { name: "Test tax", percentage: 7 } },
   } });
   let orgId = org.id;
+  let role = "ADMIN"; // Legacy administrator must have the same discount access as ORG_ADMIN.
   const app = express(); app.use(express.json());
-  app.use((req, _res, next) => { (req as any).user = { id: "synthetic-admin", orgId, role: "ORG_ADMIN" }; next(); });
+  app.use((req, _res, next) => { (req as any).user = { id: "synthetic-admin", orgId, role }; next(); });
   app.use(directDiscountsRouter);
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>(resolve => server.once("listening", resolve));
@@ -53,9 +54,23 @@ test("PostgreSQL: settings, preview, subtotal pricing and paid snapshot retentio
       assert.equal(await prisma.directBookingDiscountConfig.count({ where: { propertyId: property.id } }), 0);
     });
     await t.test("save and reload preserve full configuration and tenant isolation", async () => {
-      const saved = await call("PUT", { config, version: 0 }); assert.equal(saved.status, 200);
-      const loaded = await call("GET"); assert.deepEqual(loaded.body.config, config); assert.equal(loaded.body.version, 1);
-      orgId = otherOrg.id; assert.equal((await call("GET")).status, 404); orgId = org.id;
+      const simple: DiscountConfig = { ...defaultDiscountConfig, enabled: true, rules: [
+        { id: "direct", enabled: true, type: "LENGTH_OF_STAY", threshold: 1, percent: 10, bookingFrom: null, bookingTo: null, stayFrom: null, stayTo: null, excludedDates: [] },
+      ] };
+      const saved = await call("PUT", { config: simple, version: 0 }); assert.equal(saved.status, 200);
+      assert.deepEqual((await call("GET")).body, { config: simple, version: 1 });
+      // Read persisted configuration from PostgreSQL, not a client or mocked save response.
+      const persisted = await prisma.directBookingDiscountConfig.findUniqueOrThrow({ where: { propertyId: property.id } });
+      assert.deepEqual(persisted.config, simple); assert.equal(persisted.version, 1);
+      role = "MEMBER";
+      assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 1 })).status, 403);
+      role = "ADMIN";
+      orgId = otherOrg.id; assert.equal((await call("GET")).status, 404);
+      assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 1 })).status, 404);
+      orgId = org.id;
+      assert.deepEqual((await call("GET")).body, { config: simple, version: 1 });
+      const updated = await call("PUT", { config, version: 1 }); assert.equal(updated.status, 200);
+      assert.deepEqual((await call("GET")).body, { config, version: 2 });
     });
     let paidPricing: Awaited<ReturnType<typeof calculateDiscountedDirectQuote>>;
     await t.test("discount applies to accommodation only with dynamic pricing off or on", async () => {
@@ -69,7 +84,7 @@ test("PostgreSQL: settings, preview, subtotal pricing and paid snapshot retentio
       }
     });
     await t.test("concurrent edits allow one version winner", async () => {
-      const responses = await Promise.all([call("PUT", { config, version: 1 }), call("PUT", { config, version: 1 })]);
+      const responses = await Promise.all([call("PUT", { config, version: 2 }), call("PUT", { config, version: 2 })]);
       assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
     });
     await t.test("stored payment evidence survives configuration changes and repeated validation", async () => {
