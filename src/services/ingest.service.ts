@@ -2,6 +2,7 @@ import { unmaskChannexContact, preserveChannexMaskedBooking } from "./ota-masked
 import { capturePinAIReservationService } from "../pin-ai/reservation-service-evidence.js";
 ﻿import {
   PrismaClient,
+  type Prisma,
   PaymentState,
   AccessGrantType,
   AccessStatus,
@@ -60,7 +61,7 @@ export type IngestPayload = {
   status?: "ACTIVE" | "CANCELLED";
 };
 
-type IngestReservationResult = {
+export type IngestReservationResult = {
   reservationId: string;
   reservationNumber: string | null;
   guestToken: string | null;
@@ -148,7 +149,44 @@ function buildLocalDateFromDateOnly(
 }
 
 export async function ingestReservation(p: IngestPayload) {
-  const property = await prisma.property.findUnique({
+  const prepared = await prepareReservationIngest(p);
+  const result = await runIngestTransaction(prisma, p.source, prepared.execute, prepared.externalProvider);
+  return prepared.finish(result);
+}
+
+/** The new payment route may reuse the existing ingest transaction body only
+ * after the verified payment service has acquired and consumed its own hold.
+ * Not an HTTP entry point. Ordinary manual, OTA and Direct Booking calls
+ * continue through ingestReservation without a custom transaction. */
+function assertNewManualStripeIngest(p: IngestPayload) {
+  if (p.source !== "MANUAL" || p.externalProvider !== "PIN_GO_MANUAL" ||
+      p.status !== "ACTIVE" || p.paymentState !== "PAID" ||
+      !p.externalId || !Number.isFinite(p.totalAmount) || Number(p.totalAmount) <= 0 ||
+      p.currency !== "usd" || p.externalRaw?.createdFrom !== "MANUAL_STRIPE_LINK") {
+    throw new Error("MANUAL_STRIPE_INGEST_SCOPE_REQUIRED");
+  }
+}
+
+export async function persistPaidManualIngestCore(p: IngestPayload, tx: Prisma.TransactionClient) {
+  assertNewManualStripeIngest(p);
+  const prepared = await prepareReservationIngest(p, tx);
+  return prepared.execute(tx);
+}
+
+export async function finishPaidManualIngestAfterCommit(p: IngestPayload, result: IngestReservationResult) {
+  assertNewManualStripeIngest(p);
+  const active = await prisma.reservation.findFirst({ where:{
+    id:result.reservationId, propertyId:p.propertyId, source:"MANUAL",
+    externalProvider:"PIN_GO_MANUAL", externalId:p.externalId,
+    status:"ACTIVE", paymentState:"PAID",
+  },select:{guestToken:true} });
+  if(!active) throw new Error("MANUAL_STRIPE_RESERVATION_NOT_ACTIVE");
+  const prepared = await prepareReservationIngest(p);
+  return prepared.finish({...result,guestToken:active.guestToken});
+}
+
+async function prepareReservationIngest(p: IngestPayload, reader: Pick<Prisma.TransactionClient, "property"> = prisma) {
+  const property = await reader.property.findUnique({
   where: { id: p.propertyId },
   select: {
     checkInTime: true,
@@ -209,7 +247,7 @@ export async function ingestReservation(p: IngestPayload) {
   const externalProvider = (p.externalProvider ?? "").trim() || null;
   const externalId = (p.externalId ?? "").trim() || null;
 
-    const result: IngestReservationResult = await runIngestTransaction(prisma, p.source, async (tx) => {
+  const execute = async (tx: Prisma.TransactionClient): Promise<IngestReservationResult> => {
     const ingestKey = buildIngestKey({
       source: p.source,
       propertyId: p.propertyId,
@@ -462,8 +500,9 @@ if (property?.cleaningNfcEnabled === true) {
   didChange,
   cleaningConfirmation,
 };
-  }, externalProvider);
+  };
 
+  async function finish(result: IngestReservationResult) {
 if (String(externalProvider ?? "").toUpperCase() === "CHANNEX") {
   const contactRecovery = await syncChannexGuestContactRecovery(prisma, result.reservationId, {
     guestEmail: p.guestEmail ?? null,
@@ -915,6 +954,9 @@ if (!guestAgreementSnapshotResult.ok) {
     ...result,
     auditEntry,
   };
+  }
+
+  return {execute, finish, externalProvider};
 }
 
 async function upsertReservation(

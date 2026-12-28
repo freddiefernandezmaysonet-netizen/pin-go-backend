@@ -1,3 +1,5 @@
+import { runPrecheckinCanary } from "../services/guest-journey-precheckin-canary.service";
+import { GUEST_ARRIVAL_LEAD_MS, GUEST_READY_LEAD_MS } from "../services/guest-arrival-window.js";
 import { runHybridFeeCycle } from "../pin-ai/hybrid-fee.service.js";
 import { createHybridFeeStripeProvider } from "../pin-ai/hybrid-fee-stripe.provider.js";
 import { formatPropertyArrivalLocation } from "../services/property-arrival-location.js";
@@ -387,8 +389,6 @@ async function processGuestVerificationReminders(
 async function processPreCheckinMessages(
   now: Date
 ) {
-  const FOUR_HOURS =
-    4 * 60 * 60 * 1000;
 
   let cursor: string | undefined;
   while (true) {
@@ -402,7 +402,7 @@ async function processPreCheckinMessages(
                 checkIn: {
                   gt: now,
                   lte: new Date(
-                    now.getTime() + FOUR_HOURS
+                    now.getTime() + GUEST_ARRIVAL_LEAD_MS
                   ),
                 },
               },
@@ -422,13 +422,13 @@ async function processPreCheckinMessages(
                 guestEmail: {
                   not: null,
                 },
-                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "email", status: "SENT" } },
+                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "email", status: { in: ["SENT", "E7_OWNED"] } } },
               },
               {
                 guestPhone: {
                   not: null,
                 },
-                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "sms", status: "SENT" } },
+                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "sms", status: { in: ["SENT", "E7_OWNED"] } } },
               },
             ],
           },
@@ -628,12 +628,13 @@ async function revokeStaffAccess(_assignment: any, _grant: any) {
 
 async function fetchDueCheckins(now: Date) {
   const provisionThrough = new Date(
-    now.getTime() + 2 * 60 * 60 * 1000
+    now.getTime() + GUEST_ARRIVAL_LEAD_MS
   );
 
   return prisma.reservation.findMany({
     where: {
       status: ReservationStatus.ACTIVE,
+      cancelledAt: null,
       paymentState: PaymentState.PAID,
       ...(GUEST_ACCESS_ADMISSION_E14_CONFIG.enabled
         ? {
@@ -1023,6 +1024,37 @@ async function processGuestAccessReleaseRepairs(
   }
 }
 
+// Advance delivery leaves the journey scheduled. Move it to ready at T-2h
+// without programming the lock again or sending another code.
+async function advanceScheduledArrivals(now: Date) {
+  const due = await prisma.accessGrant.findMany({
+    where: {
+      type: AccessGrantType.GUEST, method: AccessMethod.PASSCODE_TIMEBOUND,
+      status: AccessStatus.ACTIVE, endsAt: { gt: now },
+      ttlockKeyboardPwdId: { not: null }, secureAccessCode: { isNot: null },
+      reservation: { is: {
+        status: ReservationStatus.ACTIVE, paymentState: PaymentState.PAID, cancelledAt: null,
+        checkIn: { lte: new Date(now.getTime() + GUEST_READY_LEAD_MS) },
+        checkOut: { gt: now }, guestAccessReleaseStatus: GuestAccessReleaseStatus.RELEASED,
+        guestAccessReleasedAt: { not: null },
+        guestJourney: { is: { currentState: GuestJourneyState.ACCESS_SCHEDULED } },
+      } },
+    },
+    select: { id: true, startsAt: true, endsAt: true,
+      reservation: { select: { id: true, checkIn: true, checkOut: true } } },
+    orderBy: { startsAt: "asc" }, take: BATCH_SIZE,
+  });
+  for (const grant of due) {
+    const r = grant.reservation;
+    if (!r || +grant.startsAt !== +r.checkIn || +grant.endsAt !== +r.checkOut) continue;
+    try {
+      await prisma.$transaction(tx => markGuestJourneyReadyForArrival(tx, r.id, grant.id, now));
+    } catch (error) {
+      errLog("Scheduled arrival transition failed", { accessGrantId: grant.id, error: toErrString(error) });
+    }
+  }
+}
+
 async function processCheckins(now: Date) {
   const reservations =
     await fetchDueCheckins(now);
@@ -1058,6 +1090,9 @@ async function processCheckins(now: Date) {
       ) {
         continue;
       }
+
+      // Never program a stale grant after a stay change.
+      if (+grant.startsAt !== +reservation.checkIn || +grant.endsAt !== +reservation.checkOut) continue;
 
       const accessOwnerInScope =
         isGuestJourneyAccessOwnerScope(
@@ -1334,7 +1369,9 @@ async function processCheckins(now: Date) {
           });
         
         const guestJourneyReadyResult =
-          await prisma.$transaction(
+          reservation.checkIn.getTime() > accessReleasedAt.getTime() + GUEST_READY_LEAD_MS
+          ? { currentState: guestJourneyAccessResult.currentState, transitioned: false }
+          : await prisma.$transaction(
             async (tx) =>
               markGuestJourneyReadyForArrival(
                 tx,
@@ -1581,6 +1618,7 @@ async function processCheckins(now: Date) {
                 guestPhone:
                   reservation.guestPhone,
                 code: passcodePlain,
+                validFrom: grant.startsAt,
                 validUntil: grant.endsAt,
               });
 
@@ -2622,6 +2660,8 @@ if (!ttlockLockId) {
 let shuttingDown = false;
 let tickRunning = false;
 let cleaningRecoveryRunning = false;
+let manualPaymentRecoveryRunning = false;
+let lastManualPaymentRecoveryAt = 0;
 let lastGuestAccessAdmissionSafetyAt = 0;
 let lastGuestAccessAmbiguityE15At = 0;
 let lastPinAIConnectBillingAt = 0;
@@ -2638,6 +2678,56 @@ async function tick() {
 
   try {
     const now = new Date();
+
+    // Only enabled after the additive payment tables exist. Keep this separate
+    // from new-link creation so paid bookings still finish if issuance is paused.
+    if (process.env.MANUAL_STRIPE_PAYMENT_RECOVERY_ENABLED === "true" &&
+        !manualPaymentRecoveryRunning && now.getTime() - lastManualPaymentRecoveryAt >= 60_000) {
+      manualPaymentRecoveryRunning = true;
+      lastManualPaymentRecoveryAt = now.getTime();
+      void import("../services/manual-reservation-payment.activation")
+        .then(async m => {
+          const { default: stripe } = await import("../billing/stripe.js");
+          const { reconcilePendingManualPayments } = await import("../services/manual-reservation-payment.stripe");
+          const { canonicalManualPaymentPorts } = await import("../services/manual-reservation-payment.canonical");
+          const { manualStripeLiveMode } = await import("../services/manual-reservation-payment.runtime");
+          // A missing webhook never substitutes for provider evidence.
+          try {
+            const reconciliation = await reconcilePendingManualPayments({
+              db: prisma as unknown as import("../services/manual-reservation-payment.store").DB,
+              ports: canonicalManualPaymentPorts, stripe, live: manualStripeLiveMode(), now, limit: 10,
+            });
+            if (reconciliation.checked || reconciliation.unissuedClosed) log("manual payment status recovery", reconciliation);
+          } catch { errLog("manual payment status recovery failed"); }
+          try {
+            const {recoverManualReductionRefunds,recoverNoRefundReductionOperations}=await import("../services/manual-reservation-reduction-refund");
+            const reduction=await recoverManualReductionRefunds(prisma,stripe,10);
+            if(reduction.checked)log("manual payment date reduction recovery",reduction);
+            const noRefund=await recoverNoRefundReductionOperations(prisma,10);
+            if(noRefund.checked)log("manual no-refund date change recovery",noRefund);
+          }catch{errLog("manual payment date reduction recovery failed");}
+          try {
+            const { reconcileCommittedManualCancellationRefunds }=await import("../services/manual-reservation-payment-refund");
+            const refundResult=await reconcileCommittedManualCancellationRefunds(prisma,stripe,10);
+            if(refundResult.checked)log("manual payment refund recovery",refundResult);
+          } catch {errLog("manual payment refund recovery failed");}
+          try {
+            const { recoverPendingManualStripeCancellationOperations }=await import("../services/manual-reservation-payment-cancellation-runtime");
+            const cancellationResult=await recoverPendingManualStripeCancellationOperations(prisma,10);
+            if(cancellationResult.checked)log("manual payment cancellation recovery",cancellationResult);
+          } catch {errLog("manual payment cancellation recovery failed");}
+          try {
+            const {reconcileReservation}=await import("../services/reservation.reconcile.service");
+            const dates=await m.processPendingManualPaidDateChanges(prisma,reconcileReservation,10);
+            if(dates.checked)log("manual payment date change recovery",dates);
+          } catch {errLog("manual payment date change recovery failed");}
+          const result = await m.processPendingManualPaidActivations(prisma,
+            m.createCanonicalActivationPorts(prisma, "https://api.pin-ngo.com/"), 10);
+          if (result.attempted) log("manual payment activation recovery", result);
+        })
+        .catch(() => errLog("manual payment activation recovery failed"))
+        .finally(() => { manualPaymentRecoveryRunning = false; });
+    }
 
     // Gateway recovery must not delay guest check-ins/check-outs in this tick.
     // One background batch at a time; the durable NFC claim owns each command.
@@ -2783,8 +2873,18 @@ async function tick() {
     }
 
     try {
-      await processCheckins(now);
+      await runPrecheckinCanary(prisma, GUEST_JOURNEY_COMMUNICATIONS_OWNER_CONFIG, now);
+    } catch (error) {
+      errLog("Pre-checkin canary cycle failed", toErrString(error));
+    }
+    try {
       await processPreCheckinMessages(now);
+    } catch (e) {
+      errLog("Pre-check-in scan failed", toErrString(e));
+    }
+    try {
+      await processCheckins(now);
+      await advanceScheduledArrivals(now);
     } catch (e) {
       errLog(
         "runCheckins crashed:",

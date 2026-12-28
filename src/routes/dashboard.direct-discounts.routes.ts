@@ -19,7 +19,7 @@ for (const method of ["get", "put", "post"] as const) {
         select: { id: true, timezone: true, checkInTime: true, checkOutTime: true, directDiscountConfig: true } });
       if (!property) return res.status(404).json({ error: "PROPERTY_NOT_FOUND" });
       if (method === "get") return res.json({ config: property.directDiscountConfig?.config ?? defaultDiscountConfig, version: property.directDiscountConfig?.version ?? 0 });
-      if (!["ORG_ADMIN", "PLATFORM_ADMIN"].includes(user.role ?? "")) return res.status(403).json({ error: "FORBIDDEN" });
+      if (!["ADMIN", "ORG_ADMIN", "PLATFORM_ADMIN"].includes(user.role ?? "")) return res.status(403).json({ error: "FORBIDDEN" });
       const config = discountConfigSchema.parse(req.body?.config);
       if (method === "post") {
         const dates = z.object({ checkIn: z.iso.date(), checkOut: z.iso.date() }).parse(req.body);
@@ -29,6 +29,7 @@ for (const method of ["get", "put", "post"] as const) {
         const pricing = await calculateDiscountedDirectQuote({ propertyId: property.id,
           checkIn: fromZonedTime(`${dates.checkIn}T${property.checkInTime || "15:00"}:00`, zone),
           checkOut: fromZonedTime(`${dates.checkOut}T${property.checkOutTime || "11:00"}:00`, zone),
+          stayDateKeys: dates,
           includeAuditEntries: false,
         }, config);
         return res.json({ pricing });

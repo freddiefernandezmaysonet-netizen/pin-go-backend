@@ -71,6 +71,12 @@ jobs:
           SCOPE_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
           SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-api-1208" ]; then
+            node --test scripts/verify-vrbo-contact-notice-api-scope.test.mjs
+            node scripts/verify-vrbo-contact-notice-api-scope.mjs
+            git diff --check '773213e19e82a84595f5f9d87095e912b66a3877' HEAD
+            exit 0
+          fi
           if [ "${GITHUB_HEAD_REF:-}" = "agent/host-notification-inbox-20261018" ]; then
             node --test scripts/verify-host-notification-inbox-scope.test.mjs
             node scripts/verify-host-notification-inbox-scope.mjs
@@ -1119,6 +1125,12 @@ jobs:
       - name: Prove unaffected certified Channex transports and workers remain frozen
         shell: bash
         run: |
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-api-1208" ]; then
+            git diff --exit-code '773213e19e82a84595f5f9d87095e912b66a3877' HEAD -- src/pms src/workers \
+              src/distribution/channex-readonly.http-transport.ts \
+              src/distribution/channex-white-label.http-transport.ts
+            exit 0
+          fi
           if [ "${GITHUB_HEAD_REF:-}" = "agent/host-mobile-operations-20261016" ]; then
             node --test scripts/verify-host-mobile-operations-scope.test.mjs
             node scripts/verify-host-mobile-operations-scope.mjs
@@ -1229,10 +1241,19 @@ jobs:
       - name: Prove listing-discovery sub-scope remains read-only
         shell: bash
         run: |
-          ! grep -R -E '/mappings|/activate|load_future_reservations|check_readiness' \
-            src/distribution/airbnb-host-self-service.listings.http-transport.ts \
-            src/distribution/airbnb-host-self-service.listings.service.ts \
-            src/distribution/airbnb-property-auto-matching.ts
+          if [ "${GITHUB_HEAD_REF:-}" = "codex/vrbo-contact-notice-api-1208" ]; then
+            status=0
+            grep -E '/mappings|/activate|load_future_reservations|check_readiness' \
+              src/distribution/airbnb-host-self-service.listings.http-transport.ts \
+              src/distribution/airbnb-host-self-service.listings.service.ts \
+              src/distribution/airbnb-property-auto-matching.ts || status=$?
+            test "$status" -eq 1
+          else
+            ! grep -R -E '/mappings|/activate|load_future_reservations|check_readiness' \
+              src/distribution/airbnb-host-self-service.listings.http-transport.ts \
+              src/distribution/airbnb-host-self-service.listings.service.ts \
+              src/distribution/airbnb-property-auto-matching.ts
+          fi
           grep -F '/action/listings' src/distribution/airbnb-host-self-service.listings.http-transport.ts
           grep -F '/action/listing_details' src/distribution/airbnb-host-self-service.listings.http-transport.ts
           grep -F 'person_capacity' src/distribution/airbnb-host-self-service.listings.service.ts

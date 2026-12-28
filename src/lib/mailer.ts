@@ -18,6 +18,14 @@ const resendApiKey = String(process.env.RESEND_API_KEY ?? "").trim();
 const isProd = process.env.NODE_ENV === "production";
 
 const resend = resendApiKey ? new Resend(resendApiKey) : null;
+// Capture provenance with the client; later environment edits cannot relabel it.
+const resendDeliveryAccountKey = String(process.env.MESSAGE_DELIVERY_RESEND_ACCOUNT_KEY ?? "").trim();
+export function getResendDeliveryAccountKey(): string {
+  if (!resend || !/^[a-zA-Z0-9_-]{1,100}$/.test(resendDeliveryAccountKey)) {
+    throw new Error("DELIVERY_RESEND_ACCOUNT_UNCONFIGURED");
+  }
+  return resendDeliveryAccountKey;
+}
 
 // Durable incident notices require a real provider acknowledgement even outside production.
 export async function sendGuestIncidentHostNotice(input: GuestIncidentEmail): Promise<string> {
@@ -706,6 +714,8 @@ function getRefundExecutionTitle(
     return isSpanish ? "Reservación cancelada sin reembolso" : "Reservation cancelled with no refund";
   }
 
+  if(value==="REFUND_PENDING_STRIPE")return isSpanish?"Reembolso pendiente de Stripe":"Refund pending Stripe confirmation";
+  if(value==="REFUND_REVIEW_STRIPE")return isSpanish?"Reembolso requiere revisión":"Refund requires review";
   if (value === "REFUND_PENDING_PROPERTY_WORKFLOW") {
     return isSpanish ? "Reembolso pendiente del proceso de la propiedad" : "Refund pending property workflow";
   }
@@ -752,6 +762,8 @@ function getRefundExecutionBody({
       : "Pin&Go cancelled the reservation. No refund is due according to the cancellation policy accepted at booking.";
   }
 
+  if(refundExecution==="REFUND_PENDING_STRIPE")return isSpanish?"La reservación fue cancelada. Stripe todavía no ha confirmado el reembolso.":"The reservation was cancelled. Stripe has not yet confirmed the refund.";
+  if(refundExecution==="REFUND_REVIEW_STRIPE")return isSpanish?"La reservación fue cancelada. El reembolso requiere revisión; no se ha confirmado la devolución.":"The reservation was cancelled. The refund needs review; return of funds has not been confirmed.";
   if (refundExecution === "REFUND_PENDING_PROPERTY_WORKFLOW") {
     return isSpanish
       ? `Pin&Go canceló la reservación y registró el reembolso elegible de ${amountLabel}. El proceso de la propiedad completará el próximo paso.`
@@ -1771,7 +1783,7 @@ export async function sendManualReservationGuestConfirmation(
 }
 
 
-export async function sendGuestContactRecoveryHostNotice(
+export function buildGuestContactRecoveryHostNotice(
   input: SendGuestContactRecoveryHostNoticeInput
 ) {
   const safeUrl = getSafeUrl(input.reservationDetailUrl);
@@ -1782,14 +1794,8 @@ export async function sendGuestContactRecoveryHostNotice(
   const safeSourceName = escapeHtml(input.sourceName);
   const missing = input.missingFields.map((field) => escapeHtml(field.toLowerCase())).join(" and ");
 
-  if (!resend) {
-    if (isProd) throw new Error("RESEND_API_KEY missing in production");
-    return { ok: true, mode: "console" };
-  }
-
   const subject = `Guest contact information required — Reservation #${input.reservationNumber}`;
-  const { data, error } = await resend.emails.send(
-    {
+  return {
       from: getEmailSender("channexAlerts"),
       to: input.to,
       subject,
@@ -1806,9 +1812,27 @@ export async function sendGuestContactRecoveryHostNotice(
           </p>
         </div>
       `,
-    },
-    { idempotencyKey: input.idempotencyKey }
-  );
+  };
+}
+
+type GuestContactRecoveryPayload = ReturnType<typeof buildGuestContactRecoveryHostNotice>;
+
+export async function sendGuestContactRecoveryPayload(payload: GuestContactRecoveryPayload, idempotencyKey: string) {
+  if (!resend) throw Object.assign(new Error("CONTACT_NOTICE_PROVIDER_UNCONFIGURED"), { statusCode: 400 });
+  const { data, error } = await resend.emails.send(payload, { idempotencyKey });
+  if (error) throw Object.assign(new Error("CONTACT_NOTICE_PROVIDER_REJECTED"), { statusCode: (error as {statusCode?: number}).statusCode, providerCode: error.name });
+  if (!data?.id) throw new Error("CONTACT_NOTICE_PROVIDER_ACCEPTANCE_MISSING");
+  return data;
+}
+
+export async function sendGuestContactRecoveryHostNotice(input: SendGuestContactRecoveryHostNoticeInput) {
+  const payload = buildGuestContactRecoveryHostNotice(input);
+  if (!resend) {
+    if (isProd) throw new Error("RESEND_API_KEY missing in production");
+    return { ok: true, mode: "console" };
+  }
+
+  const { data, error } = await resend.emails.send(payload, { idempotencyKey: input.idempotencyKey });
   if (error) throw new Error(`Resend guest contact recovery notice failed: ${error.name}`);
   return { ok: true, mode: "resend", data };
 }

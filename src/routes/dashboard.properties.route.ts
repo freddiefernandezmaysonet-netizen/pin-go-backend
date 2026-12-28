@@ -52,8 +52,69 @@ export function isValidPropertyTime(value: string): boolean {
   return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
+const CHECKOUT_BLOCK_DAY_MS = 86_400_000;
+
+export async function findBlockedDateReservationConflict(
+  db: Pick<Prisma.TransactionClient, "reservation">,
+  { propertyId, timezone, start, end, dateOnly }: {
+    propertyId: string;
+    timezone: string;
+    start: Date;
+    end: Date;
+    dateOnly: boolean;
+  },
+) {
+  const select = { id: true, checkIn: true, checkOut: true, guestName: true } as const;
+  const where = { propertyId, status: ReservationStatus.ACTIVE } as const;
+
+  // Keep the existing interval semantics for callers that send timestamp boundaries.
+  if (!dateOnly) {
+    return db.reservation.findFirst({
+      where: { ...where, checkIn: { lt: end }, checkOut: { gt: start } },
+      select,
+    });
+  }
+
+  // Date-only blocks name local nights, though their storage boundaries are UTC dates.
+  // A one-day cushion covers either direction of a property timezone's UTC offset.
+  const candidates = await db.reservation.findMany({
+    where: {
+      ...where,
+      checkIn: { lt: new Date(end.getTime() + CHECKOUT_BLOCK_DAY_MS) },
+      checkOut: { gt: new Date(start.getTime() - CHECKOUT_BLOCK_DAY_MS) },
+    },
+    select,
+  });
+  const firstNight = start.toISOString().slice(0, 10);
+  const exclusiveEnd = end.toISOString().slice(0, 10);
+  return candidates.find(({ checkIn, checkOut }) => {
+    const arrival = formatInTimeZone(checkIn, timezone, "yyyy-MM-dd");
+    const departure = formatInTimeZone(checkOut, timezone, "yyyy-MM-dd");
+    return arrival < departure && arrival < exclusiveEnd && departure > firstNight;
+  }) ?? null;
+}
+
 const prisma = new PrismaClient();
+import stripe from "../billing/stripe";
+import {requireOrgAdmin} from "../middleware/requireOrgAdmin";
+import {createManualPaymentRouter,manualPaymentFeatureEnabled,manualPaymentHostEligible} from "./dashboard.manual-payment.routes";
+import {canonicalManualPaymentPorts} from "../services/manual-reservation-payment.canonical";
+import {manualStripeLiveMode,runtimeManualPaymentNotice,manualPaymentManagementEnabled,manualPaymentIssuanceEnabledForProperty} from "../services/manual-reservation-payment.runtime";
+import {parseManualDiscount,parseManualDiscountQuery,applyManualReservationDiscount,manualDiscountBreakdownFields,InvalidManualDiscount} from "../services/manual-reservation-discount.policy";
+
 export const dashboardPropertiesRouter = Router();
+
+// Feature remains disabled by default. New route registration is independent
+// of the existing manual reservation, calendar, and distribution routes.
+if(manualPaymentManagementEnabled()){
+  dashboardPropertiesRouter.use(createManualPaymentRouter({
+    prisma,ports:canonicalManualPaymentPorts,stripe,auth:requireAuth,admin:requireOrgAdmin,
+    enabled:manualPaymentFeatureEnabled,enabledForProperty:manualPaymentIssuanceEnabledForProperty,managementEnabled:manualPaymentManagementEnabled,live:manualStripeLiveMode(),
+    appOrigin:"https://app.pin-ngo.com/",now:()=>new Date(),
+    calculate:calculateDirectBookingPricing,policy:buildCancellationPolicySnapshot,
+    sendNotice:runtimeManualPaymentNotice(),
+  }));
+}
 
 function getOperationalStatus(r: {
   status: ReservationStatus;
@@ -476,9 +537,23 @@ dashboardPropertiesRouter.get(
         });
       }
 
+      let manualStripePaymentEnabled=false,manualStripePaymentManagementEnabled=false;
+      if(property.status==="ACTIVE"&&manualPaymentHostEligible(user.role)){
+        if(manualPaymentIssuanceEnabledForProperty(property.id)){
+          const org=await prisma.organization.findUnique({where:{id:orgId},select:{stripeConnectAccountId:true,stripeConnectChargesEnabled:true}});
+          manualStripePaymentEnabled=!!org?.stripeConnectAccountId&&org.stripeConnectChargesEnabled;
+        }
+        // Do not expose an empty provider-management panel to unrelated properties.
+        // Recovery remains usable even if Stripe disables new charges on the host account.
+        manualStripePaymentManagementEnabled=manualStripePaymentEnabled;
+        if(!manualStripePaymentManagementEnabled&&manualPaymentManagementEnabled()){
+          const [existing]=await prisma.$queryRawUnsafe<{present:boolean}[]>('SELECT EXISTS (SELECT 1 FROM "ManualReservationPaymentRequest" WHERE "organizationId"=$1 AND "propertyId"=$2) AS present',orgId,property.id);
+          manualStripePaymentManagementEnabled=existing?.present===true;
+        }
+      }
       return res.json({
         ok: true,
-        item: property,
+        item: {...property,manualStripePaymentEnabled,manualStripePaymentManagementEnabled,manualReservationDiscountEnabled:property.status==="ACTIVE"&&manualPaymentHostEligible(user.role)},
       });
     } catch (error: any) {
       console.error("GET /api/dashboard/properties/:id error", error);
@@ -1281,11 +1356,13 @@ dashboardPropertiesRouter.get(
         });
       }
 
-      const pricing = await calculateDirectBookingPricing({
+      const manualDiscount=parseManualDiscountQuery(req.query.manualDiscountKind,req.query.manualDiscountValueMinor);
+      if(manualDiscount&&!manualPaymentHostEligible(user.role))return res.status(403).json({ok:false,error:"ORG_ADMIN_REQUIRED"});
+      const pricing = applyManualReservationDiscount(await calculateDirectBookingPricing({
         propertyId: property.id,
         checkIn,
         checkOut,
-      });
+      }),manualDiscount);
 
       const totalAmount = Number((pricing as any).totalAmount ?? 0);
       const currency = String((pricing as any).currency ?? "usd")
@@ -1317,9 +1394,11 @@ dashboardPropertiesRouter.get(
           totalAmountCents: Math.round(totalAmount * 100),
           nightlyRates: (pricing as any).nightlyRates ?? [],
           pricingSource: "PIN_GO_PRICING_ENGINE",
+          ...manualDiscountBreakdownFields(pricing),
         },
       });
     } catch (error: any) {
+      if(error instanceof InvalidManualDiscount)return res.status(400).json({ok:false,error:error.code});
       console.error("GET manual reservation quote error", error);
 
       return res.status(500).json({
@@ -1414,11 +1493,15 @@ dashboardPropertiesRouter.post(
         });
       }
 
-      const manualPricing = await calculateDirectBookingPricing({
+      const manualDiscount=parseManualDiscount(req.body?.manualDiscount);
+      if(manualDiscount&&!manualPaymentHostEligible(user.role))return res.status(403).json({ok:false,error:"ORG_ADMIN_REQUIRED"});
+      const manualPricing = applyManualReservationDiscount(await calculateDirectBookingPricing({
         propertyId: property.id,
         checkIn: manualCheckIn,
         checkOut: manualCheckOut,
-      });
+      }),manualDiscount);
+      if(manualDiscount&&(!Number.isSafeInteger(req.body?.expectedAmountCents)||req.body.expectedAmountCents!==manualPricing.totalAmountCents))
+        return res.status(409).json({ok:false,error:"PRICE_CHANGED"});
 
       const manualTotalAmount = Number(
         (manualPricing as any).totalAmount ?? 0
@@ -1460,6 +1543,7 @@ dashboardPropertiesRouter.post(
           taxableSubtotal: (manualPricing as any).taxableSubtotal ?? null,
           totalAmount: manualTotalAmount,
           totalAmountCents: Math.round(manualTotalAmount * 100),
+          ...manualDiscountBreakdownFields(manualPricing),
           currency: manualCurrency,
           calculatedAt: new Date().toISOString(),
         })
@@ -1737,6 +1821,7 @@ dashboardPropertiesRouter.post(
         distributionSyncResult,
       });
     } catch (error: any) {
+      if(error instanceof InvalidManualDiscount)return res.status(400).json({ok:false,error:error.code});
       console.error("POST manual reservation error", error);
 
       return res.status(error?.message === "MANUAL_RESERVATION_DATE_CONFLICT" ? 409 : 500).json({
@@ -4282,6 +4367,7 @@ dashboardPropertiesRouter.post(
         where: { id, organizationId: orgId, status: "ACTIVE" },
         select: {
           id: true,
+          timezone: true,
           distributionEnabled: true,
           distributionStatus: true,
         },
@@ -4291,19 +4377,14 @@ dashboardPropertiesRouter.post(
         return res.status(404).json({ ok: false, error: "Property not found" });
       }
 
-      const reservationConflict = await prisma.reservation.findFirst({
-        where: {
-          propertyId: property.id,
-          status: ReservationStatus.ACTIVE,
-          checkIn: { lt: end },
-          checkOut: { gt: start },
-        },
-        select: {
-          id: true,
-          checkIn: true,
-          checkOut: true,
-          guestName: true,
-        },
+      const reservationConflict = await findBlockedDateReservationConflict(prisma, {
+        propertyId: property.id,
+        timezone: property.timezone || "America/Puerto_Rico",
+        start,
+        end,
+        dateOnly:
+          startDate === start.toISOString().slice(0, 10) &&
+          endDate === end.toISOString().slice(0, 10),
       });
 
       if (reservationConflict) {

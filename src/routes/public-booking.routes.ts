@@ -47,7 +47,9 @@ import {
 
 export const publicBookingDb = new PrismaClient();
 const prisma = publicBookingDb;
+import {createPublicManualReductionRouter} from "./public.manual-reduction.routes";
 const publicBookingRouter = Router();
+publicBookingRouter.use(createPublicManualReductionRouter());
 publicBookingRouter.use(damagePaymentAuthorizationRouter(prisma));
 publicBookingRouter.use(buildCheckoutStatusRouter(prisma));
 
@@ -1394,6 +1396,7 @@ publicBookingRouter.post("/calendar-rates", async (req, res) => {
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
+      stayDateKeys: { checkIn: fromDateKey, checkOut: endExclusiveKey },
       selectedAmenityIds: [],
       includeAuditEntries: false,
     });
@@ -1478,6 +1481,7 @@ publicBookingRouter.post("/quote", async (req, res) => {
       propertyId: property.id,
       checkIn: stayDates.checkIn,
       checkOut: stayDates.checkOut,
+      stayDateKeys: { checkIn: checkInDateKey, checkOut: checkOutDateKey },
       selectedAmenityIds: Array.isArray(selectedAmenityIds)
         ? selectedAmenityIds.map((id) => String(id)).filter(Boolean)
         : [],
@@ -1757,6 +1761,7 @@ const pricing = await calculateDiscountedDirectQuote({
   propertyId: property.id,
   checkIn: stayDates.checkIn,
   checkOut: stayDates.checkOut,
+  stayDateKeys: { checkIn: checkInDateKey, checkOut: checkOutDateKey },
   selectedAmenityIds: cleanSelectedAmenityIds,
 });
 

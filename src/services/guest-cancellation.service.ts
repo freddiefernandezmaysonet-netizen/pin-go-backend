@@ -1,3 +1,6 @@
+import {manualPaymentManagementEnabled} from "./manual-reservation-payment.runtime";
+import {isManualStripeLinkReservation,verifiedManualStripeLinkReservation} from "./manual-reservation-payment-origin";
+import {prepareManualStripeCancellation,getManualStripeCancellationStatus,processManualStripeCancellationRefund,reconcileManualStripeRefundFinancialState,runManualStripeCancellationOperations} from "./manual-reservation-payment-refund";
 import { capturePinAIReservationService } from "../pin-ai/reservation-service-evidence.js";
 import { hasDemoMarker } from "./internal-demo-scope.js";
 import {
@@ -658,7 +661,9 @@ async function getReservationByGuestToken(guestTokenInput: string) {
     });
   }
 
-  if (!isDirectBookingReservation(reservation)) {
+  if (!(isManualStripeLinkReservation(reservation)
+      ? await verifiedManualStripeLinkReservation(prisma,reservation,reservation.property.organizationId)
+      : isDirectBookingReservation(reservation))) {
     throw new GuestCancellationError({
       code: "NOT_DIRECT_BOOKING_RESERVATION",
       message: "Only Pin&Go Direct Booking reservations can be managed here.",
@@ -802,6 +807,8 @@ reservation: {
   checkOut: reservation.checkOut,
   status: reservation.status,
   paymentState: reservation.paymentState,
+  ...(isManualStripeLinkReservation(reservation)?{manualStripePayment:true,manualStripeReduction:manualPaymentManagementEnabled()&&managementPhase==="PRE_STAY",
+    amountCollected:Number(reservation.amountCollected??0),preferredLanguage:reservation.preferredLanguage??"en"}:{}),
   totalAmount: reservation.totalAmount
     ? Number(reservation.totalAmount)
     : null,
@@ -1008,12 +1015,58 @@ export async function getGuestCancellationPreview({
     actor: CancellationActor.GUEST,
   });
 
+  if(isManualStripeLinkReservation(reservation)){
+    const c=await getManualStripeCancellationStatus(prisma,reservation.id,reservation.property.organizationId);
+    if(c)return {...serializeGuestCancellationPreview({reservation,snapshot:c.evaluation.policySnapshot,evaluation:c.evaluation,managementPhase,
+      refundExecution:manualStripeRefundExecution(c,reservation.paymentState)}),manualRefundProgress:{confirmedCents:c.confirmedRefundCents,pendingCents:c.pendingRefundCents,...(c.disputedRefundCents?{disputedCents:c.disputedRefundCents}:{})}};
+  }
   return serializeGuestCancellationPreview({
     reservation,
     snapshot,
     evaluation,
     managementPhase,
   });
+}
+
+function manualStripeRefundExecution(c:NonNullable<Awaited<ReturnType<typeof getManualStripeCancellationStatus>>>,paymentState:unknown){
+ if(c.disposition==="APPROVAL_REQUIRED")return "NOT_EXECUTED_HOST_APPROVAL_REQUIRED";
+ if(c.disposition==="NO_REFUND")return "NO_REFUND_DUE";
+ if(c.disposition==="DEFERRED")return "REFUND_PENDING_PROPERTY_WORKFLOW";
+ if(c.refundState==="SUCCEEDED"&&paymentState==="REFUNDED")return "FULL_REFUND_EXECUTED";
+ if(c.refundState==="SUCCEEDED"&&paymentState==="PARTIALLY_REFUNDED")return "PARTIAL_REFUND_EXECUTED";
+ if(c.refundState==="FAILED"||c.refundState==="REVIEW")return "REFUND_REVIEW_STRIPE";
+ return "REFUND_PENDING_STRIPE";
+}
+async function cancelManualStripeFromGuest(reservation:Awaited<ReturnType<typeof getReservationByGuestToken>>,guestToken:string,reason:unknown,requestedAt:Date){
+ const organizationId=reservation.property.organizationId,reservationId=reservation.id;
+ const {default:stripe}=await import("../billing/stripe");
+ const {manualStripeLiveMode}=await import("./manual-reservation-payment.runtime");
+ const decision=await prepareManualStripeCancellation(prisma,{organizationId,reservationId,actor:"GUEST",now:requestedAt,commit:{reason:normalizeReason(reason)},balanceProvider:{stripe,live:manualStripeLiveMode()}});
+ const initial=await getManualStripeCancellationStatus(prisma,reservationId,organizationId);
+ if(!initial)throw Error("CANCELLATION_NOT_COMMITTED");
+ const evaluation=initial.evaluation,snapshot=evaluation.policySnapshot;
+ if(decision.kind==="APPROVAL_REQUIRED"){
+   throw new GuestCancellationError({code:"CANCELLATION_REQUIRES_HOST_APPROVAL",message:"Host approval is required.",statusCode:409,
+     details:serializeGuestCancellationPreview({reservation,snapshot,evaluation,refundExecution:"NOT_EXECUTED_HOST_APPROVAL_REQUIRED"})});
+ }
+ if(initial.disposition==="REFUND"){
+   try{const {default:stripe}=await import("../billing/stripe");
+      await processManualStripeCancellationRefund(prisma,stripe,initial.requestId);
+      await reconcileManualStripeRefundFinancialState(prisma,initial.requestId);
+   }catch{/* committed cancellation and refund evidence remain recoverable */}
+ }
+ const updated=await getReservationByGuestToken(guestToken);
+ const state=await getManualStripeCancellationStatus(prisma,reservationId,organizationId);
+ if(!state)throw Error("CANCELLATION_NOT_COMMITTED");
+ const refundExecution=manualStripeRefundExecution(state,updated.paymentState);
+ if(state.actor==="GUEST")await runManualStripeCancellationOperations(prisma,state.requestId,async()=>{
+   await reconcileReservation(reservationId);
+   await finalizeCancelledReservationOperationsSafe({reservationId,cancelledAt:updated.cancelledAt});
+   await sendGuestCancellationEmailSafe({reservation:updated,snapshot,evaluation,refundExecution});
+   await sendHostCancellationEmailSafe({reservation:updated,snapshot,evaluation,refundExecution});
+   return {ok:true};
+ });
+ return {ok:true,...serializeGuestCancellationPreview({reservation:updated,snapshot,evaluation,managementPhase:"CANCELLED",refundExecution}),manualRefundProgress:{confirmedCents:state.confirmedRefundCents,pendingCents:state.pendingRefundCents,...(state.disputedRefundCents?{disputedCents:state.disputedRefundCents}:{})}};
 }
 
 export async function cancelReservationFromGuestPortal({
@@ -1032,6 +1085,9 @@ export async function cancelReservationFromGuestPortal({
     checkIn: reservation.checkIn,
     checkOut: reservation.checkOut,
   });
+
+   if(isManualStripeLinkReservation(reservation)&&(managementPhase==="PRE_STAY"||managementPhase==="CANCELLED"))
+     return cancelManualStripeFromGuest(reservation,guestToken,reason,requestedAt);
 
    if (managementPhase === "CANCELLED") {
     const snapshot =
@@ -1477,4 +1533,20 @@ export async function cancelReservationFromGuestPortal({
     }),
     distributionSyncResult: null,
   };
+}
+
+/** Recover only a committed guest cancellation with an unclaimed durable
+ * operation record; no guest browser or token replay required. */
+export async function finalizeManualStripeGuestCancellationOperations(reservationId:string,organizationId:string){
+ const b=await prisma.reservation.findFirst({where:{id:reservationId,status:"CANCELLED",property:{organizationId}},
+  include:{property:{select:{id:true,name:true,timezone:true,organizationId:true,distributionStatus:true}}}});
+ if(!b||!await verifiedManualStripeLinkReservation(prisma,b,organizationId))return {ok:false};
+ const state=await getManualStripeCancellationStatus(prisma,reservationId,organizationId);
+ if(!state||state.actor!=="GUEST"||state.disposition==="APPROVAL_REQUIRED")return {ok:false};
+ const evaluation=state.evaluation,snapshot=evaluation.policySnapshot,refundExecution=manualStripeRefundExecution(state,b.paymentState);
+ await reconcileReservation(reservationId);
+ await finalizeCancelledReservationOperationsSafe({reservationId,cancelledAt:b.cancelledAt});
+ await sendGuestCancellationEmailSafe({reservation:b,snapshot,evaluation,refundExecution});
+ await sendHostCancellationEmailSafe({reservation:b,snapshot,evaluation,refundExecution});
+ return {ok:true};
 }

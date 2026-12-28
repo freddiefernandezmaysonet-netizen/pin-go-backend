@@ -32,12 +32,17 @@ test("discount settings enforce tenant boundary, admin writes, validation and ve
     found = false; assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 0 })).status, 404); found = true;
     user = { id: "u", orgId: "org1", role: "MEMBER" };
     assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 0 })).status, 403);
-    user = { id: "u", orgId: "org1", role: "ORG_ADMIN" };
-    assert.equal((await call("PUT", { config: { ...defaultDiscountConfig, maxDiscountPercent: 101 }, version: 0 })).status, 400);
     assert.equal(writes, 0);
-    assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 0 })).status, 200);
-    assert.equal(writes, 1);
-    assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 1 })).status, 409);
+    for (const role of ["ADMIN", "ORG_ADMIN", "PLATFORM_ADMIN"]) {
+      user = { id: "u", orgId: "org1", role };
+      assert.equal((await call("PUT", { config: { ...defaultDiscountConfig, maxDiscountPercent: 101 }, version: 0 })).status, 400);
+      assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 0 })).status, 200, role + " may save direct discounts");
+      assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 1 })).status, 409);
+    }
+    assert.equal(writes, 3);
+    user = { id: "u", orgId: "org1", role: "CLEANER" };
+    assert.equal((await call("PUT", { config: defaultDiscountConfig, version: 0 })).status, 403);
+    assert.equal(writes, 3);
     user = null; assert.equal((await call("GET")).status, 401);
   } finally { await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve())); }
 });

@@ -1,3 +1,4 @@
+import {isManualStripeLinkReservation} from "./manual-reservation-payment-origin";
 import { capturePinAIReservationService } from "../pin-ai/reservation-service-evidence.js";
 import {
   CancellationActor,
@@ -21,6 +22,7 @@ export type CancelManualReservationByHostInput = {
   reservationId: string;
   reason: string;
   requestedByUserId: string;
+  requestedByRole?:string;
 };
 
 export class ManualReservationCancellationError extends Error {
@@ -84,7 +86,7 @@ function isHostCreatedManualReservation(reservation: {
   );
 }
 
-async function finalizeManualCancellationOperationsSafe(input: {
+export async function finalizeManualCancellationOperationsSafe(input: {
   reservationId: string;
   cancelledAt: Date;
 }) {
@@ -317,6 +319,7 @@ export async function cancelManualReservationByHost({
   reservationId,
   reason,
   requestedByUserId,
+  requestedByRole,
 }: CancelManualReservationByHostInput) {
   const cleanOrganizationId = normalizeRequiredText(
     organizationId,
@@ -336,6 +339,18 @@ export async function cancelManualReservationByHost({
   );
 
   const requestedAt = new Date();
+  if(requestedByRole){
+    const origin=await prisma.reservation.findFirst({where:{id:cleanReservationId,property:{organizationId:cleanOrganizationId}},
+       select:{source:true,externalProvider:true,externalRaw:true}});
+    if(origin&&isManualStripeLinkReservation(origin)){
+      if(!["ADMIN","ORG_ADMIN","PLATFORM_ADMIN"].includes(requestedByRole))throw new ManualReservationCancellationError({
+        code:"ADMIN_REQUIRED",message:"An administrator must cancel a Stripe-paid reservation.",statusCode:403});
+      const {default:stripe}=await import("../billing/stripe");
+      const {cancelPaidManualReservationByHost}=await import("./manual-reservation-payment-cancellation-runtime");
+      return cancelPaidManualReservationByHost({prisma,stripe,organizationId:cleanOrganizationId,reservationId:cleanReservationId,
+        reason:cleanReason,requestedByUserId:cleanRequestedByUserId,now:requestedAt});
+    }
+  }
 
   const cancellationResult = await prisma.$transaction(async (tx) => {
     const reservation = await tx.reservation.findFirst({
@@ -371,6 +386,16 @@ export async function cancelManualReservationByHost({
         code: "NOT_HOST_CREATED_MANUAL_RESERVATION",
         message:
           "Only reservations created manually by the host can be cancelled with this action.",
+        statusCode: 409,
+      });
+    }
+
+    // A Stripe-collected manual stay must use its payment-aware cancellation
+    // path; the legacy manual action never reconciles collected funds.
+    if (isManualStripeLinkReservation(reservation)) {
+      throw new ManualReservationCancellationError({
+        code: "MANUAL_STRIPE_PAYMENT_CANCELLATION_REQUIRED",
+        message: "This reservation was paid through Stripe. Use the payment-aware cancellation action.",
         statusCode: 409,
       });
     }
