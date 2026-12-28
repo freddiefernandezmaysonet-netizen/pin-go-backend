@@ -157,7 +157,7 @@ test("first-send recheck prevents withdrawn consent, payment loss and inactive r
 
 test("strict first-send rejects OTA, not-due and expired reservations without declaring delivery", async () => {
   for (const patch of [{ source: "Airbnb", externalProvider: "CHANNEX", externalId: "ota" },
-    { checkIn: new Date(now.getTime() + 5 * 3600000) },
+    { checkIn: new Date(now.getTime() + 24 * 3600000 + 1), checkOut: new Date(now.getTime() + 48 * 3600000) },
     { checkIn: new Date(now.getTime() - 86400000), checkOut: now }]) {
     const f = fakePrisma({ message: { status: "APMS_PENDING" }, reservation: { ...firstSendReservation, ...patch } });
     const result = await executeGuestJourneyCommunicationDeliveryAdapter(f.prisma,
@@ -165,6 +165,33 @@ test("strict first-send rejects OTA, not-due and expired reservations without de
       { sendSms: async () => { throw Error("must not send"); }, sendEmail: noEmail });
     assert.equal(result.providerCalls, 0);
     assert.equal(result.completion.kind, "WAITING_FOR_EVIDENCE");
+  }
+});
+
+test("first-send honors the inclusive 24-hour lead and sends at five hours without repeating or declaring delivery", async () => {
+  for (const hours of [24, 5]) {
+    for (const channel of ["sms", "email"] as const) {
+      const checkIn = new Date(now.getTime() + hours * 3600000);
+      const checkOut = new Date(now.getTime() + 48 * 3600000);
+      const f = fakePrisma({
+        message: { status: "APMS_PENDING", channel,
+          ...(channel === "email" ? { to: "guest@example.com",
+            body: JSON.stringify({ kind: "PIN_GO_EMAIL_DELIVERY", type: "PRECHECKIN", retryPayload: {} }) } : {}) },
+        reservation: { ...firstSendReservation, checkIn, checkOut },
+      });
+      let calls = 0;
+      const deps = {
+        sendSms: async () => { assert.equal(channel, "sms"); calls++; return { sid: "SM-24h", status: "queued" as const }; },
+        sendEmail: async () => { assert.equal(channel, "email"); calls++; return { data: { id: "EM-24h" } }; },
+      };
+      const intent = claim({ messageLogId: "message-1", communicationType: "PRECHECKIN", channel }, "REQUEST_COMMUNICATION");
+      const sent = await executeGuestJourneyCommunicationDeliveryAdapter(f.prisma, intent, firstSendOptions, deps);
+      assert.equal(sent.providerCalls, 1);
+      assert.equal(sent.completion.kind, "WAITING_FOR_EVIDENCE");
+      assert.equal(f.message.deliveredAt, null);
+      await executeGuestJourneyCommunicationDeliveryAdapter(f.prisma, intent, firstSendOptions, deps);
+      assert.equal(calls, 1);
+    }
   }
 });
 

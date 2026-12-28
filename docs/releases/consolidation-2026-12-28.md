@@ -1,5 +1,5 @@
 # Release consolidation preview (2026-12-28)
- 
+
 **Review only: do not deploy or merge into main from this preview.** Main is tracked by seven Railway services; a merge can start their deployments automatically. Retain current production pins until each affected service is validated and a deployment is separately authorized. No rate replay, Full Sync, schema modification, or change to certified Channex transport belongs to this preview.
 
 ## Verified production baseline
@@ -31,3 +31,7 @@ This preview starts from the deployed pricing revision, retains newer API and sc
 ## Before a merge
 
 Review complete GitHub diff and CI on the isolated branch. Reconcile required check scopes without weakening certified transport tests. Validate main-tracking workers and each pinned service against their deployed configuration and dependencies; review webhook recovery and pilot pins separately. Do not repin all workers at once. Monitor the first natural post-cutover occupancy event by exact queue-to-delivery receipt. Dashboard main is an ancestor of its current production revision; its consolidation requires a separate deployment decision.
+
+### First GitHub run
+
+55 of 75 workflows passed. Nine workflows reached the same outdated first-send test fixture (five hours used as a not-due interval under the former four-hour policy); it now rejects 24 hours plus one millisecond and tests both SMS and email exactly at 24 hours and at five hours. All 27 adapter tests and the 124 E7 checks passed locally. The document's trailing whitespace was also removed. Existing scope guards remain intact: broad historical change allowlists and schema boundaries may still block this combined PR, even if runtime checks pass.
