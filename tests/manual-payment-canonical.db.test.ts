@@ -110,6 +110,7 @@ test("stale claimed phase is review, no speculative replay",async()=>{
 import express from "express";
 import {request as httpRequest} from "node:http";
 import type Stripe from "stripe";
+import {applyManualReservationDiscount} from "../src/services/manual-reservation-discount.policy";
 import {createManualPaymentRouter} from "../src/routes/dashboard.manual-payment.routes";
 import {calculateDirectBookingPricing} from "../src/services/direct-booking-pricing.service";
 import {buildCancellationPolicySnapshot,evaluateCancellationPolicy} from "../src/services/cancellation-policy.service";
@@ -211,6 +212,40 @@ test("actual HTTP endpoints authorize tenant and price, hold inventory then retu
   assert.equal(await prisma.propertyBlockedDate.count({where:{propertyId:prop.id}}),0);
   assert.equal((await call("POST",path+"/"+a.data.request.id+"/link",{})).status,404);
   assert.equal((await call("POST",cancel,{})).data.kind,"CLOSED");
+  enabled=true;
+  const discount={kind:"PERCENT",valueMinor:1000} as const;
+  const recalculated=await calculateDirectBookingPricing({propertyId:prop.id,checkIn:new Date("2027-02-14T00:00:00Z"),checkOut:new Date("2027-02-18T00:00:00Z")});
+  const discounted=applyManualReservationDiscount(recalculated,discount);
+  const discountedInput={...input,clientRequestId:"discount-http-one",manualDiscount:discount,expectedAmountCents:discounted.totalAmountCents};
+  assert.equal((await call("POST",path,{...discountedInput,expectedAmountCents:discounted.totalAmountCents+1})).data.error,"PRICE_CHANGED");
+  assert.equal((await call("POST",path,{...discountedInput,manualDiscount:{kind:"PERCENT",valueMinor:10001}})).status,400);
+  assert.equal(await prisma.propertyBlockedDate.count({where:{propertyId:prop.id}}),0);
+  const d=await call("POST",path,discountedInput);assert.equal(d.status,200,JSON.stringify(d.data));
+  assert.equal(d.data.request.amountCents,discounted.totalAmountCents);
+  assert.equal(sessions.get(d.data.sessionId)?.amount_total,discounted.totalAmountCents);
+  const [frozen]=await prisma.$queryRawUnsafe<{quote:{pricingBreakdown:any}}[]>('SELECT "quote" FROM "ManualReservationPaymentRequest" WHERE "id"=$1',d.data.request.id);
+  assert.deepEqual(frozen.quote.pricingBreakdown.manualDiscountSnapshot,discounted.manualDiscountSnapshot);
+  assert.equal(frozen.quote.pricingBreakdown.cleaningFee,recalculated.cleaningFee);
+  assert.equal(frozen.quote.pricingBreakdown.amenitiesTotal,recalculated.amenitiesTotal);
+  assert.equal((await call("POST",path,discountedInput)).data.sessionId,d.data.sessionId);
+  assert.equal((await call("POST",path,{...discountedInput,manualDiscount:{kind:"FIXED",valueMinor:discounted.manualDiscountSnapshot!.appliedAmountCents}})).data.error,"IDEMPOTENCY_CONFLICT");
+  assert.equal(creates,2);
+  await prisma.lock.create({data:{propertyId:prop.id,ttlockLockId:999901,isActive:true}});
+  const [storedDiscount]=await prisma.$queryRawUnsafe<StoredRequest[]>('SELECT * FROM "ManualReservationPaymentRequest" WHERE "id"=$1',d.data.request.id);
+  const evidence=paid(storedDiscount);
+  assert.equal((await applyPaymentEvidence(db,canonicalManualPaymentPorts,storedDiscount.id,evidence)).action,"FINALIZE_ATOMICALLY");
+  const [confirmed]=await prisma.reservation.findMany({where:{propertyId:prop.id}});
+  assert.equal(confirmed.paymentState,"PAID");
+  assert.equal(Number(confirmed.totalAmount)*100,discounted.totalAmountCents);
+  assert.equal(Number(confirmed.amountCollected)*100,discounted.totalAmountCents);
+  assert.deepEqual((confirmed.pricingBreakdown as any).manualDiscountSnapshot,discounted.manualDiscountSnapshot);
+  const extension={organizationId:org.id,reservationId:confirmed.id,requestedByRole:"ORG_ADMIN",checkInDate:"2027-02-14",checkOutDate:"2027-02-19"};
+  const quote=(await previewManualReservationDateChangeByHost(extension)).preview;
+  const next=await calculateDirectBookingPricing({propertyId:prop.id,checkIn:new Date("2027-02-14T20:00:00Z"),checkOut:new Date("2027-02-19T15:00:00Z"),selectedAmenityIds:[],excludeReservationId:confirmed.id,stayDateKeys:{checkIn:"2027-02-14",checkOut:"2027-02-19"}});
+  assert.equal(quote.proposed.totalAmount,applyManualReservationDiscount(next,discount).totalAmount);
+  assert.equal((await prisma.reservation.findUniqueOrThrow({where:{id:confirmed.id}})).checkOut.toISOString(),confirmed.checkOut.toISOString());
+
+
  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
 import {confirmManualHoldDistribution,payloadClosesEveryNight} from "../src/services/manual-reservation-payment.inventory";

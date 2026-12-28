@@ -100,6 +100,7 @@ import {requireOrgAdmin} from "../middleware/requireOrgAdmin";
 import {createManualPaymentRouter,manualPaymentFeatureEnabled,manualPaymentHostEligible} from "./dashboard.manual-payment.routes";
 import {canonicalManualPaymentPorts} from "../services/manual-reservation-payment.canonical";
 import {manualStripeLiveMode,runtimeManualPaymentNotice,manualPaymentManagementEnabled,manualPaymentIssuanceEnabledForProperty} from "../services/manual-reservation-payment.runtime";
+import {parseManualDiscount,parseManualDiscountQuery,applyManualReservationDiscount,manualDiscountBreakdownFields,InvalidManualDiscount} from "../services/manual-reservation-discount.policy";
 
 export const dashboardPropertiesRouter = Router();
 
@@ -552,7 +553,7 @@ dashboardPropertiesRouter.get(
       }
       return res.json({
         ok: true,
-        item: {...property,manualStripePaymentEnabled,manualStripePaymentManagementEnabled},
+        item: {...property,manualStripePaymentEnabled,manualStripePaymentManagementEnabled,manualReservationDiscountEnabled:property.status==="ACTIVE"&&manualPaymentHostEligible(user.role)},
       });
     } catch (error: any) {
       console.error("GET /api/dashboard/properties/:id error", error);
@@ -1355,11 +1356,13 @@ dashboardPropertiesRouter.get(
         });
       }
 
-      const pricing = await calculateDirectBookingPricing({
+      const manualDiscount=parseManualDiscountQuery(req.query.manualDiscountKind,req.query.manualDiscountValueMinor);
+      if(manualDiscount&&!manualPaymentHostEligible(user.role))return res.status(403).json({ok:false,error:"ORG_ADMIN_REQUIRED"});
+      const pricing = applyManualReservationDiscount(await calculateDirectBookingPricing({
         propertyId: property.id,
         checkIn,
         checkOut,
-      });
+      }),manualDiscount);
 
       const totalAmount = Number((pricing as any).totalAmount ?? 0);
       const currency = String((pricing as any).currency ?? "usd")
@@ -1391,9 +1394,11 @@ dashboardPropertiesRouter.get(
           totalAmountCents: Math.round(totalAmount * 100),
           nightlyRates: (pricing as any).nightlyRates ?? [],
           pricingSource: "PIN_GO_PRICING_ENGINE",
+          ...manualDiscountBreakdownFields(pricing),
         },
       });
     } catch (error: any) {
+      if(error instanceof InvalidManualDiscount)return res.status(400).json({ok:false,error:error.code});
       console.error("GET manual reservation quote error", error);
 
       return res.status(500).json({
@@ -1488,11 +1493,15 @@ dashboardPropertiesRouter.post(
         });
       }
 
-      const manualPricing = await calculateDirectBookingPricing({
+      const manualDiscount=parseManualDiscount(req.body?.manualDiscount);
+      if(manualDiscount&&!manualPaymentHostEligible(user.role))return res.status(403).json({ok:false,error:"ORG_ADMIN_REQUIRED"});
+      const manualPricing = applyManualReservationDiscount(await calculateDirectBookingPricing({
         propertyId: property.id,
         checkIn: manualCheckIn,
         checkOut: manualCheckOut,
-      });
+      }),manualDiscount);
+      if(manualDiscount&&(!Number.isSafeInteger(req.body?.expectedAmountCents)||req.body.expectedAmountCents!==manualPricing.totalAmountCents))
+        return res.status(409).json({ok:false,error:"PRICE_CHANGED"});
 
       const manualTotalAmount = Number(
         (manualPricing as any).totalAmount ?? 0
@@ -1534,6 +1543,7 @@ dashboardPropertiesRouter.post(
           taxableSubtotal: (manualPricing as any).taxableSubtotal ?? null,
           totalAmount: manualTotalAmount,
           totalAmountCents: Math.round(manualTotalAmount * 100),
+          ...manualDiscountBreakdownFields(manualPricing),
           currency: manualCurrency,
           calculatedAt: new Date().toISOString(),
         })
@@ -1811,6 +1821,7 @@ dashboardPropertiesRouter.post(
         distributionSyncResult,
       });
     } catch (error: any) {
+      if(error instanceof InvalidManualDiscount)return res.status(400).json({ok:false,error:error.code});
       console.error("POST manual reservation error", error);
 
       return res.status(error?.message === "MANUAL_RESERVATION_DATE_CONFLICT" ? 409 : 500).json({

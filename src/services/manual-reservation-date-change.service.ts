@@ -3,6 +3,7 @@ import {readVerifiedManualPaymentBalance,type BalanceStripe} from "./manual-rese
 import {reductionRefundSummary,readManualNoRefundOperation,reconcileManualNoRefundOperation} from "./manual-reservation-reduction-refund";
 import {createHash} from "node:crypto";
 import {manualPaymentIssuanceEnabledForProperty} from "./manual-reservation-payment.runtime";
+import {applyManualReservationDiscount,readManualDiscountSnapshot,manualDiscountBreakdownFields,InvalidManualDiscount} from "./manual-reservation-discount.policy";
 import type {CancellationPolicySnapshot} from "./cancellation-policy.service";
 import {isManualStripeLinkReservation,verifiedManualStripeLinkReservation} from "./manual-reservation-payment-origin";
 import { PrismaClient, ReservationStatus } from "@prisma/client";
@@ -147,6 +148,7 @@ async function prepareManualReservationDateChange(input: {
       currency: true,
       propertyId: true,
       selectedAmenityIds: true,
+      pricingBreakdown: true,
       property: {
         select: {
           organizationId: true,
@@ -189,7 +191,7 @@ async function prepareManualReservationDateChange(input: {
   if (!availability.available) throw new ManualReservationDateChangeError("RESERVATION_DATE_CHANGE_CONFLICT",
     "The proposed dates conflict with occupancy, a pending change, cleaning or a blocked date.", 409, availability.conflict);
 
-  const pricing = await dependencies.calculatePricing({
+  const originalPricing = await dependencies.calculatePricing({
     propertyId: reservation.propertyId,
     checkIn: proposedCheckIn,
     checkOut: proposedCheckOut,
@@ -198,6 +200,10 @@ async function prepareManualReservationDateChange(input: {
     ...(paidViaStripe ? {stayDateKeys:{checkIn:input.checkInDate,checkOut:input.checkOutDate}} : {}),
   });
 
+  const pricing=(()=>{
+    try{return applyManualReservationDiscount(originalPricing,readManualDiscountSnapshot(reservation.pricingBreakdown),true);}
+    catch(e){if(e instanceof InvalidManualDiscount)throw new ManualReservationDateChangeError(e.code,"The original manual discount needs review before changing dates.",409);throw e;}
+  })();
   const proposedTotal = Number((pricing as any).totalAmount ?? 0);
   const currency = String((pricing as any).currency ?? reservation.currency ?? "usd").trim().toLowerCase();
   const currentTotal = reservation.totalAmount == null ? null : Number(reservation.totalAmount);
@@ -324,6 +330,7 @@ export async function changeManualReservationDatesByHost(input: {
     amenitiesTotal: (prepared.pricing as any).amenitiesTotal ?? 0,
     taxesTotal: (prepared.pricing as any).taxesTotal ?? 0,
     taxableSubtotal: (prepared.pricing as any).taxableSubtotal ?? null,
+    ...manualDiscountBreakdownFields(prepared.pricing),
     previousTotalAmount: prepared.currentTotal,
     totalAmount: prepared.proposedTotal,
     totalAmountCents: Math.round(prepared.proposedTotal * 100),

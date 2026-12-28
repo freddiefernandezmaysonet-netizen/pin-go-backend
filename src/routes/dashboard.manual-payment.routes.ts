@@ -13,6 +13,7 @@ import {reconcileReservation} from "../services/reservation.reconcile.service";
 import {persistChannexAriReservationIntent} from "../pms/outbound/channex-ari-reservation-producer.service";
 import {checkPropertyAvailability} from "../services/availability.service";
 import {manualPaymentIssuanceEnabled} from "../services/manual-reservation-payment.runtime";
+import {parseManualDiscount,applyManualReservationDiscount,readManualDiscountSnapshot,sameManualDiscount,InvalidManualDiscount} from "../services/manual-reservation-discount.policy";
 import {resolveGuestLanguage} from "../services/guest-language.service";
 
 export function manualPaymentFeatureEnabled(env:NodeJS.ProcessEnv=process.env){
@@ -73,9 +74,9 @@ export function createManualPaymentRouter(d:Dependencies){
    return {...result,request:await view(current)};
  }
  function fail(res:Response,error:unknown){
-   const code=error instanceof ManualReservationDateChangeError?error.code:error instanceof Error?error.message:"UNEXPECTED";
+   const code=error instanceof ManualReservationDateChangeError||error instanceof InvalidManualDiscount?error.code:error instanceof Error?error.message:"UNEXPECTED";
    const statuses:Record<string,number>={FEATURE_DISABLED:404,PROPERTY_NOT_AUTHORIZED:404,REQUEST_NOT_FOUND:404,
-     INVALID_PAYMENT_REQUEST:400,INVALID_PROPERTY_STAY_DATE:400,INVALID_PROPERTY_CHECKIN_TIME:400,
+     INVALID_PAYMENT_REQUEST:400,INVALID_MANUAL_DISCOUNT:400,DISCOUNT_EXCEEDS_ACCOMMODATION:400,MANUAL_DISCOUNT_SNAPSHOT_INVALID:409,INVALID_PROPERTY_STAY_DATE:400,INVALID_PROPERTY_CHECKIN_TIME:400,
      PRICE_CHANGED:409,IDEMPOTENCY_CONFLICT:409,DATES_UNAVAILABLE:409,STRIPE_CONNECT_NOT_READY:409,
      PAYMENT_LINK_NOT_ELIGIBLE:409,LINK_NOT_ELIGIBLE:409,PAYMENT_CONFIGURATION_CHANGED:409,PAYMENT_LINK_WINDOW_UNAVAILABLE:409,
      PAYMENT_TERMS_TOO_LONG:409,PAYMENT_LINK_NO_LONGER_OPEN:409,PAYMENT_CANCELLATION_REQUESTED:409,
@@ -98,6 +99,7 @@ export function createManualPaymentRouter(d:Dependencies){
      const email=typeof x.guestEmail==="string"?x.guestEmail.trim()||null:null;
      const phone=typeof x.guestPhone==="string"?x.guestPhone.trim()||null:null;
      const lang=resolveGuestLanguage(x.preferredLanguage);
+     const manualDiscount=parseManualDiscount(x.manualDiscount);
      if(!name||name.length>150||email&&email.length>254||phone&&phone.length>40||
        typeof x.clientRequestId!=="string"||!/^[-a-zA-Z0-9_]{8,100}$/.test(x.clientRequestId)||
        !Number.isSafeInteger(x.expectedAmountCents)||x.expectedAmountCents<=0||
@@ -108,7 +110,7 @@ export function createManualPaymentRouter(d:Dependencies){
        const q=prior.quote as Record<string,unknown>;
        if(prior.targetReservationId||prior.propertyId!==p.id||prior.amountCents!==x.expectedAmountCents||
          q.checkInDateKey!==x.checkIn||q.checkOutDateKey!==x.checkOut||q.guestName!==name||
-         (q.guestEmail??null)!==email||(q.guestPhone??null)!==phone||q.preferredLanguage!==lang)throw Error("IDEMPOTENCY_CONFLICT");
+         (q.guestEmail??null)!==email||(q.guestPhone??null)!==phone||q.preferredLanguage!==lang||!sameManualDiscount(readManualDiscountSnapshot(q.pricingBreakdown),manualDiscount))throw Error("IDEMPOTENCY_CONFLICT");
        return res.json(await link(prior));
      }
      const tz=p.timezone??"America/Puerto_Rico",checkIn=localDate(x.checkIn,p.checkInTime??"15:00",tz),
@@ -116,7 +118,7 @@ export function createManualPaymentRouter(d:Dependencies){
      if(checkIn.getTime()-d.now().getTime()<30*60*1000+10000)throw Error("PAYMENT_LINK_WINDOW_UNAVAILABLE");
      // Exactly the manual quote endpoint's pricing basis; use server calculation,
      // never trust the client-supplied total (which is only its approval fence).
-     const pricing=await d.calculate({propertyId:p.id,checkIn:new Date(x.checkIn+"T00:00:00.000Z"),checkOut:new Date(x.checkOut+"T00:00:00.000Z")});
+     const pricing=applyManualReservationDiscount(await d.calculate({propertyId:p.id,checkIn:new Date(x.checkIn+"T00:00:00.000Z"),checkOut:new Date(x.checkOut+"T00:00:00.000Z")}),manualDiscount);
      const amountCents=Math.round(Number(pricing.totalAmount)*100);
      if(!Number.isSafeInteger(amountCents)||amountCents<=0||String(pricing.currency).toLowerCase()!=="usd")throw Error("INVALID_PAYMENT_REQUEST");
      if(amountCents!==x.expectedAmountCents)throw Error("PRICE_CHANGED");
