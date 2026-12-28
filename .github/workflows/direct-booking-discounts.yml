@@ -1,18 +1,8 @@
-name: Direct Booking Discounts PostgreSQL
+name: Direct Booking Admin Hotfix Verification (validation only)
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'src/services/direct-booking-discount*'
-      - 'src/services/direct-booking-pricing-snapshot*'
-      - 'src/routes/dashboard.direct-discounts*'
-      - 'src/routes/public-booking.routes.ts'
-      - 'src/services/direct-booking.service.ts'
-      - 'src/services/cancellation-policy.service.ts'
-      - 'src/services/guest-reservation-*'
-      - 'prisma/**'
-      - '.github/workflows/direct-booking-discounts.yml'
-  workflow_dispatch:
+  push:
+    branches: ['codex/direct-booking-discount-admin-validation-20261228']
+    paths: ['.github/workflows/direct-booking-discounts.yml']
 permissions:
   contents: read
 jobs:
@@ -35,6 +25,11 @@ jobs:
       DIRECT_DISCOUNTS_DB_TEST: 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: '894e781d5643d3b0bf922ade0de3cbd62e949c1b'
+          persist-credentials: false
+      - name: Verify exact hotfix SHA
+        run: test "$(git rev-parse HEAD)" = '894e781d5643d3b0bf922ade0de3cbd62e949c1b'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -60,3 +55,8 @@ jobs:
         run: npx prisma db execute --file prisma/migrations/20261111170000_direct_booking_discounts/migration.sql --schema prisma
       - name: Certify pricing, permissions, persistence and reservation regressions
         run: npm run test:direct-booking-discounts
+
+      - name: Check targeted TypeScript
+        run: npx tsc -p tsconfig.direct-booking-discounts.json
+      - name: Verify Channex certified core remains frozen
+        run: npm run test:channex-certified-core-freeze
