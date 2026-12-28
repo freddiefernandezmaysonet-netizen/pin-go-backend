@@ -2,6 +2,7 @@
   ".github/workflows/apms-exit-closure-a-certification.yml": "b8d74113ed633aff5995d197cb3e91493e6fe4d3f6a752c6a0cb03902ca619fc",
   ".github/workflows/guest-journey-enterprise-e15-certification.yml": "89ad33b86576e82b38b4947d506b155801072af703c82cd7cae839717ffcd4c6",
   ".github/workflows/ota-airbnb-listing-discovery.yml": "1621ecc9f2ac9550134ca86447f5d432010c0082cad9ccf90d53ee3b76028e06",
+  ".github/workflows/ota-initial-distribution-enablement.yml": "4844fa3cf3eced2973e0798d557c99f2b47566977225b33c996ea85985b1f665",
   "prisma/migrations/20261223000000_manual_reservation_payment/migration.sql": "c8275f6382a067b7105c4e40b48de8058bc6675a15df76f9ef7daa947a591a4a",
   "src/lib/mailer.ts": "80a358e6d9b4be6737e2bbaa7d1261045713a306b61be04583b5e00672c0f050",
   "src/routes/dashboard.manual-payment.routes.ts": "5f238fa46e6141b0b21c9e567e0db64c90a197b501cd552b39959a956e71805b",
