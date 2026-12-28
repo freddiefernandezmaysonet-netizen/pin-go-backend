@@ -40,6 +40,9 @@ test("pricing entry calls only existing occupancy producer, never Tuya or certif
  const pricing=readFileSync("src/workers/occupancy-rate-refresh.worker.ts","utf8");
  assert.match(pricing,/occupancyRefreshIds/);assert.match(pricing,/refreshOccupancyRates/);
  assert.doesNotMatch(pricing,/runAutomation|tuya|channex-ari-dispatch/);
+ // The companion Tuya entry must never schedule or invoke the price producer.
+ const tuya=readFileSync("src/workers/automation.worker.ts","utf8");
+ assert.doesNotMatch(tuya,/occupancy-rate-refresh|refreshOccupancyRates|occupancyRefreshIds|refreshRates\s*\(/);
 });
 
 test("worker gate is explicit, disabled by default, does not import the DB when off",async()=>{

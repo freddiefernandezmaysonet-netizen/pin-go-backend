@@ -660,6 +660,7 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
       arrivalLocation: formatPropertyArrivalLocation(grant.reservation.property, grant.reservation.preferredLanguage),
       guestName: grant.reservation.guestName,
       code: decryptAccessCode(grant.secureAccessCode.accessCodeEnc),
+      validFrom: grant.startsAt,
       validUntil: grant.endsAt,
       ...(grant.reservation.property.timezone
         ? { timezone: grant.reservation.property.timezone }

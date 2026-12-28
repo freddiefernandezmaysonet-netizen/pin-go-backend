@@ -1,3 +1,4 @@
+import { GUEST_ARRIVAL_LEAD_MS } from "../services/guest-arrival-window.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
 import { resolveOtaConnectionCenterConfig } from "../distribution/ota-connection-center.config.js";
@@ -30,7 +31,7 @@ export async function deliverAirbnbCommunication(
   if (r.paymentState !== "PAID") return fail("AIRBNB_RESERVATION_NOT_PAID");
   if (!r.externalId || !validId(r.externalId)) return fail("AIRBNB_BOOKING_MAPPING_MISSING");
   if (!r.property.timezone) return fail("AIRBNB_PROPERTY_TIMEZONE_MISSING");
-  if (type === "PRECHECKIN" && (now >= r.checkIn || r.checkIn.getTime() - now.getTime() > 4 * 3600000)) return fail("AIRBNB_PRECHECKIN_NOT_DUE");
+  if (type === "PRECHECKIN" && (now >= r.checkIn || r.checkIn.getTime() - now.getTime() > GUEST_ARRIVAL_LEAD_MS)) return fail("AIRBNB_PRECHECKIN_NOT_DUE");
   if (type === "GUEST_ACCESS_PASSCODE" && now >= r.checkOut) return fail("AIRBNB_ACCESS_EXPIRED");
   if (type === "CHECKOUT" && (now < r.checkOut || now.getTime() - r.checkOut.getTime() > 3600000)) return fail("AIRBNB_CHECKOUT_NOT_DUE");
   const grants = r.accessGrants.filter(g => g.type === "GUEST" && g.method === "PASSCODE_TIMEBOUND" &&

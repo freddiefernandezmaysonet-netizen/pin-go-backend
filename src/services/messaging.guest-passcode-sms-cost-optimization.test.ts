@@ -89,3 +89,15 @@ test("compact passcode format is masked before MessageLog persistence", () => {
   assert.doesNotMatch(english, /987654/);
   assert.match(english, /Code: \*+54/);
 });
+
+for (const language of ["es", "en"] as const) {
+  test(`advance access SMS shows both local times and masks the PIN in ${language}`, () => {
+    const body = buildGuestPasscodeSmsBody({
+      language, code: "12345678", timezone: "America/Puerto_Rico",
+      validFrom: new Date("2026-09-14T20:00:00Z"), validUntil: VALID_UNTIL,
+    });
+    assert.equal(gsm7Segments(body), 1);
+    assert.match(body, language === "es" ? /Valido desde .*04:00.* hasta .*06:00/ : /Valid from .*04:00.* until .*06:00/);
+    assert.doesNotMatch(maskSensitiveBody(body), /12345678/);
+  });
+}

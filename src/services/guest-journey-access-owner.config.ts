@@ -1,10 +1,11 @@
+import { GUEST_ARRIVAL_LEAD_MS } from "./guest-arrival-window.js";
 import {
   assertGuestJourneyTenantPropertyScope,
   isGuestJourneyTenantPropertyScope,
 } from "./guest-journey-tenant-property-scope.policy";
 
 export const GUEST_JOURNEY_ACCESS_PROVISION_LEAD_MS =
-  2 * 60 * 60 * 1000;
+  GUEST_ARRIVAL_LEAD_MS;
 
 export type GuestJourneyAccessOwnerConfig = {
   enabled: boolean;
