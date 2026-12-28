@@ -625,6 +625,9 @@ const nightlyRates = stayDates.map((date) => {
   ];
 
     const occupancy = override ? null : occupancyForNight(date);
+    if (occupancyEnabled && !override && pricingBreakdown[0]) {
+      pricingBreakdown[0].metadata = { ...pricingBreakdown[0].metadata, monthlyOccupancy: true };
+    }
     if (input.includeOccupancyDetails && occupancy && pricingBreakdown[0]) {
       pricingBreakdown[0].metadata = { ...pricingBreakdown[0].metadata, occupancy };
     }

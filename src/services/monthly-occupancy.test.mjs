@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
 
+
 const date = day => new Date(day + "T00:00:00Z");
 const stay = (start, end, id = "r", status = "ACTIVE") =>
   ({ checkIn: date(start), checkOut: date(end), id, status });
@@ -121,4 +122,18 @@ test("one local night only, even after UTC midnight and with explicit civil date
     stayDateKeys: { checkIn: "2027-02-15", checkOut: "2027-02-17" },
   });
   assert.deepEqual(local.map(n => [n.date, n.rate]), [["2027-02-15", 90], ["2027-02-16", 100]]);
+});
+
+test("new properties use monthly occupancy without enrollment", async t => {
+  setup(t, "2026-12-20T01:42Z");
+  const original = db.reservation.findMany;
+  t.after(() => { db.reservation.findMany = original; });
+  db.reservation.findMany = async ({where}) => { assert.equal(where.propertyId, "other"); return []; };
+  const [other] = await price("2027-02-16", "2027-02-17", { propertyId: "other" });
+  assert.equal(other.rate, 183);
+  assert.equal(other.pricingBreakdown[0].metadata.monthlyOccupancy, true);
+  db.reservation.findMany = original;
+  const [pilot] = await price("2027-02-16", "2027-02-17");
+  assert.equal(pilot.rate, 183);
+  assert.equal(pilot.pricingBreakdown[0].metadata.monthlyOccupancy, true);
 });
