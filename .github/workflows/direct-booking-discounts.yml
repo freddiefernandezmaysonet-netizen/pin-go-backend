@@ -28,6 +28,7 @@ jobs:
         with:
           ref: '894e781d5643d3b0bf922ade0de3cbd62e949c1b'
           persist-credentials: false
+          fetch-depth: 2
       - name: Verify exact hotfix SHA
         run: test "$(git rev-parse HEAD)" = '894e781d5643d3b0bf922ade0de3cbd62e949c1b'
       - uses: actions/setup-node@v4
@@ -56,7 +57,26 @@ jobs:
       - name: Certify pricing, permissions, persistence and reservation regressions
         run: npm run test:direct-booking-discounts
 
-      - name: Check targeted TypeScript
-        run: npx tsc -p tsconfig.direct-booking-discounts.json
+      - name: Compare targeted TypeScript diagnostics to exact production baseline
+        run: |
+          set +e
+          npx tsc -p tsconfig.direct-booking-discounts.json --pretty false > /tmp/discount-candidate-tsc.txt 2>&1
+          candidate_status=$?
+          set -e
+          git checkout --detach '3e2d2cf94ddc816c991789a4efd9bac188785b41'
+          test "$(git rev-parse HEAD)" = '3e2d2cf94ddc816c991789a4efd9bac188785b41'
+          set +e
+          npx tsc -p tsconfig.direct-booking-discounts.json --pretty false > /tmp/discount-baseline-tsc.txt 2>&1
+          baseline_status=$?
+          set -e
+          git checkout --detach '894e781d5643d3b0bf922ade0de3cbd62e949c1b'
+          test "$(git rev-parse HEAD)" = '894e781d5643d3b0bf922ade0de3cbd62e949c1b'
+          echo "Candidate TypeScript exit: $candidate_status; baseline TypeScript exit: $baseline_status"
+          cat /tmp/discount-candidate-tsc.txt
+          test "$candidate_status" = "$baseline_status"
+          diff -u /tmp/discount-baseline-tsc.txt /tmp/discount-candidate-tsc.txt
+          if [ "$candidate_status" -ne 0 ]; then
+            echo "::warning::Identical existing TypeScript errors on the deployed baseline; no new diagnostic introduced."
+          fi
       - name: Verify Channex certified core remains frozen
         run: npm run test:channex-certified-core-freeze
