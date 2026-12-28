@@ -1,7 +1,7 @@
 import {settledBasisForTarget,sameSettledBasis,matchesSettledProviderBalance,type ProviderBalance,type SettledReductionBasis} from "./manual-reservation-adjusted-balance";
 import {randomUUID} from "node:crypto";
-import {preparePaymentLink,reconcileManualPayment} from "./manual-reservation-payment.policy.ts";
-import type {PaymentIntentRecord,HoldEvidence,PaymentSnapshot,IntentState,Decision} from "./manual-reservation-payment.policy.ts";
+import {preparePaymentLink,reconcileManualPayment} from "./manual-reservation-payment.policy";
+import type {PaymentIntentRecord,HoldEvidence,PaymentSnapshot,IntentState,Decision} from "./manual-reservation-payment.policy";
 
 /** Adapter for Prisma transaction client. Runtime port implementations must call
  * Pin&Go's canonical availability, ingest and existing ARI outbox in this tx.

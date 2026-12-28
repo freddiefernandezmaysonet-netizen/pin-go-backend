@@ -29,7 +29,7 @@ test("manual date change preview recalculates canonical pricing without mutating
   assert.match(source, /prepareManualReservationDateChange/);
   assert.match(source, /dependencies\.calculatePricing/);
   assert.match(source, /excludeReservationId:\s*reservation\.id/);
-  assert.match(source, /paymentHandledOutsidePinGo:\s*!prepared\.paidViaStripe/);
+  assert.match(source, /prepared\.paidViaStripe\s*\?\s*\{\s*paymentHandledOutsidePinGo:\s*false\s*\}\s*:\s*\{\s*paymentHandledOutsidePinGo:\s*true\s*\}/);
   const previewStart = source.indexOf("export async function previewManualReservationDateChangeByHost");
   const confirmStart = source.indexOf("export async function changeManualReservationDatesByHost");
   const previewBody = source.slice(previewStart, confirmStart);

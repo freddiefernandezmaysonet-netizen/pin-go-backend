@@ -272,7 +272,7 @@ export async function previewManualReservationDateChangeByHost(input: {
         currency: prepared.currency,
       },
       difference: prepared.currentTotal == null ? null : roundMoney(prepared.proposedTotal - prepared.currentTotal),
-      paymentHandledOutsidePinGo: !prepared.paidViaStripe,
+      ...(prepared.paidViaStripe ? { paymentHandledOutsidePinGo: false } : { paymentHandledOutsidePinGo: true }),
       ...(prepared.paidViaStripe ? { paymentAction, ...(reduction?{reductionPolicy:reduction}: {}) } : {}),
     },
   };
@@ -315,7 +315,7 @@ export async function changeManualReservationDatesByHost(input: {
     ...(prepared.paidViaStripe ? prepared.pricing : {}),
     source: "MANUAL_RESERVATION_DATE_CHANGE",
     pricingSource: "PIN_GO_PRICING_ENGINE",
-    paymentHandledOutsidePinGo: !prepared.paidViaStripe,
+    ...(prepared.paidViaStripe ? { paymentHandledOutsidePinGo: false } : { paymentHandledOutsidePinGo: true }),
     nights: (prepared.pricing as any).nights ?? null,
     nightlyRates: (prepared.pricing as any).nightlyRates ?? [],
     nightlySubtotal: (prepared.pricing as any).nightlySubtotal ?? null,
@@ -414,7 +414,7 @@ export async function changeManualReservationDatesByHost(input: {
       proposedTotalAmount: prepared.proposedTotal,
       difference: prepared.currentTotal == null ? null : roundMoney(prepared.proposedTotal - prepared.currentTotal),
       currency: prepared.currency,
-      paymentHandledOutsidePinGo: !prepared.paidViaStripe,
+      ...(prepared.paidViaStripe ? { paymentHandledOutsidePinGo: false } : { paymentHandledOutsidePinGo: true }),
     },
   };
 }

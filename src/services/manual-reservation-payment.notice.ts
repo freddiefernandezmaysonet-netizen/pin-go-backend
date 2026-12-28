@@ -1,7 +1,7 @@
 import {randomUUID} from "node:crypto";
 import type {PrismaClient} from "@prisma/client";
-import type {StoredRequest,DB,Ports} from "./manual-reservation-payment.store.ts";
-import {getPaymentLink,type StripePort} from "./manual-reservation-payment.stripe.ts";
+import type {StoredRequest,DB,Ports} from "./manual-reservation-payment.store";
+import {getPaymentLink,type StripePort} from "./manual-reservation-payment.stripe";
 import {getEmailSender} from "../lib/email-senders.js";
 import {resolveOrganizationGuestReplyTo} from "./organization-guest-email.service";
 import type {Resend} from "resend";

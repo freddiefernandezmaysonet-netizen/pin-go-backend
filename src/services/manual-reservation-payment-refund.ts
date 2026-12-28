@@ -49,7 +49,7 @@ export async function prepareManualStripeCancellation(prisma:PrismaClient,input:
   let reductionRefundCents=0;
   if(retained){
     const adjustedBasis=await settledBasisForReservation(tx,b as any,input.organizationId);
-    if(adjustedBasis&&matchesSettledProviderBalance(adjustedBasis,balance,{reservationId:b.id,organizationId:input.organizationId,accountId:b.stripeConnectedAccountId!,currency:b.currency,version:b.updatedAt.toISOString()})){
+    if(adjustedBasis&&b.currency&&b.stripeConnectedAccountId&&matchesSettledProviderBalance(adjustedBasis,balance,{reservationId:b.id,organizationId:input.organizationId,accountId:b.stripeConnectedAccountId,currency:b.currency,version:b.updatedAt.toISOString()})){
       reductionRefundCents=adjustedBasis.refundCents;
     }else{
     const history=await tx.reservationModification.findMany({where:{reservationId:b.id,requestSource:"MANUAL_STRIPE_GUEST_REDUCTION",status:"APPLIED"},orderBy:{appliedAt:"desc"},take:2});

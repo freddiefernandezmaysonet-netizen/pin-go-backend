@@ -2,9 +2,9 @@ import type {PrismaClient} from "@prisma/client";
 import {readVerifiedManualPaymentBalance,type BalanceStripe} from "./manual-reservation-payment-balance";
 import {matchesSettledProviderBalance,type SettledReductionBasis} from "./manual-reservation-adjusted-balance";
 import type Stripe from "stripe";
-import {inspectCheckout,bindSession,readBoundSession,applyPaymentEvidence,requestPaymentCancellation,manualCheckoutExpiresAt,expireUnissuedManualPaymentHold} from "./manual-reservation-payment.store.ts";
-import type {DB,Ports,StoredRequest,Tx} from "./manual-reservation-payment.store.ts";
-import type {PaymentSnapshot} from "./manual-reservation-payment.policy.ts";
+import {inspectCheckout,bindSession,readBoundSession,applyPaymentEvidence,requestPaymentCancellation,manualCheckoutExpiresAt,expireUnissuedManualPaymentHold} from "./manual-reservation-payment.store";
+import type {DB,Ports,StoredRequest,Tx} from "./manual-reservation-payment.store";
+import type {PaymentSnapshot} from "./manual-reservation-payment.policy";
 
 const FLOW="manual_reservation_payment";
 export type StripePort={

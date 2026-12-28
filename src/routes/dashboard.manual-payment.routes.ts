@@ -1,8 +1,8 @@
 import {Router,type Request,type Response,type RequestHandler} from "express";
 import type {PrismaClient} from "@prisma/client";
 import {fromZonedTime,formatInTimeZone} from "date-fns-tz";
-import {startPaymentRequest,type StoredRequest,type DB,type Ports} from "../services/manual-reservation-payment.store.ts";
-import {getPaymentLink,cancelPaymentLink,type StripePort} from "../services/manual-reservation-payment.stripe.ts";
+import {startPaymentRequest,type StoredRequest,type DB,type Ports} from "../services/manual-reservation-payment.store";
+import {getPaymentLink,cancelPaymentLink,type StripePort} from "../services/manual-reservation-payment.stripe";
 import {calculateDirectBookingPricing} from "../services/direct-booking-pricing.service";
 import {buildCancellationPolicySnapshot} from "../services/cancellation-policy.service";
 import {sendManualPaymentNotice,recipientForPaymentNotice,type SendPaymentNotice} from "../services/manual-reservation-payment.notice";
