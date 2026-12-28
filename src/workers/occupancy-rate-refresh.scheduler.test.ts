@@ -62,3 +62,18 @@ test("worker gate is explicit, disabled by default, does not import the DB when 
     assert.equal(child.exitCode,null);
   }finally{child.kill("SIGTERM");await new Promise<void>(r=>child.once("close",()=>r()));}
 });
+
+test("first two complete cycles have anonymous counts even with no rate changes or a failure",async()=>{
+ const summaries:any[]=[];
+ const s=createOccupancyRefreshScheduler({
+   discover:async()=>["private-property-a","private-property-b","private-property-c"],
+   refresh:async id=>{if(id.endsWith("-a"))return "unchanged";if(id.endsWith("-b"))return "busy";throw Error("fixture")},
+   log:message=>{if(message.startsWith("occupancy cycle completed ")){assert.doesNotMatch(message,/private-property/);summaries.push(JSON.parse(message.slice("occupancy cycle completed ".length)))}},
+   error:()=>{},
+ });
+ await s.runOnce();await s.runOnce();await s.runOnce();
+ assert.equal(summaries.length,2);
+ assert.deepEqual(summaries[0],{cycle:1,discovered:3,checked:3,queued:0,unchanged:1,disabled:0,busy:1,failed:1,other:0});
+ assert.equal(summaries[1].cycle,2);
+ await s.stop();
+});
