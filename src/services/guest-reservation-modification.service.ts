@@ -1,3 +1,4 @@
+import {isManualStripeLinkReservation} from "./manual-reservation-payment-origin";
 import { calculateDiscountedDirectQuote } from "./direct-booking-discounted-quote.service";
 import { hasDemoMarker } from "./internal-demo-scope.js";
 import { createHash } from "node:crypto";
@@ -391,6 +392,8 @@ async function getEligibleReservationByGuestToken(
     });
   }
 
+  if(isManualStripeLinkReservation(reservation))throw new GuestReservationModificationError({
+    code:"MANUAL_STRIPE_PAYMENT_DATE_CHANGE_REQUIRED",message:"A payment-aware manual reservation date change is required.",statusCode:409});
   if (!isDirectBookingReservation(reservation)) {
     throw new GuestReservationModificationError({
       code: "NOT_DIRECT_BOOKING_RESERVATION",

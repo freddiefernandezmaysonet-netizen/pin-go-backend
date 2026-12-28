@@ -30,6 +30,14 @@ import { syncStripeDirectChargeDispute } from "../services/stripe-direct-charge-
 import { reconcileDamageCasePaymentIntent } from "../services/damage-case-payment-webhook.service.js";
 import { syncDamageCaseMissionControlSafely } from "../services/damage-case-mission-control.service.js";
 
+import {handleVerifiedManualReductionRefundEvent,isManualReductionRefundEvent} from "../services/manual-reservation-reduction-refund";
+import {handleVerifiedManualRefundEvent,isManualRefundEvent} from "../services/manual-reservation-payment-refund-event";
+import {handleVerifiedManualPaymentEvent} from "../services/manual-reservation-payment.stripe";
+import {canonicalManualPaymentPorts} from "../services/manual-reservation-payment.canonical";
+import {processManualPaidActivation,createCanonicalActivationPorts,processManualPaidDateChangeActivation} from "../services/manual-reservation-payment.activation";
+import {manualStripeLiveMode} from "../services/manual-reservation-payment.runtime";
+import type {DB} from "../services/manual-reservation-payment.store";
+
 const prisma = new PrismaClient();
 
 async function handleModificationPaymentEvent(event: Stripe.Event, session: Stripe.Checkout.Session) {
@@ -105,6 +113,26 @@ export function registerStripeWebhook(app: Express) {
       }
 
       try {
+        const object = event.data.object as Stripe.Checkout.Session;
+        const manualPaymentEvent = [
+          "checkout.session.completed","checkout.session.async_payment_succeeded",
+          "checkout.session.async_payment_failed","checkout.session.expired"
+        ].includes(event.type) && object.metadata?.flow==="manual_reservation_payment";
+        if(isManualReductionRefundEvent(event)){
+          await handleVerifiedManualReductionRefundEvent(prisma,stripe,event,manualStripeLiveMode());
+        }else if(isManualRefundEvent(event)){
+          await handleVerifiedManualRefundEvent(prisma,stripe,event,manualStripeLiveMode());
+        }else if(manualPaymentEvent){
+          // Reconcile in-flight already-issued links even if new sales are disabled.
+          // This branch runs only after existing signature verification and ledger claim.
+          const result=await handleVerifiedManualPaymentEvent({db:prisma as unknown as DB,
+            ports:canonicalManualPaymentPorts,stripe,event,live:manualStripeLiveMode()});
+          if(result.kind==="HANDLED"&&(result.decision.action==="FINALIZE_ATOMICALLY"||result.decision.action==="NOOP")){
+            await processManualPaidActivation(prisma,createCanonicalActivationPorts(prisma,"https://api.pin-ngo.com/"),object.metadata!.requestId);
+            const {reconcileReservation}=await import("../services/reservation.reconcile.service");
+            await processManualPaidDateChangeActivation(prisma,object.metadata!.requestId,reconcileReservation);
+          }
+        }else{
         // Mantener sync existente de Tuya sin romper nada
         try {
           await syncTuyaEntitlementFromStripeEvent(prisma, event);
@@ -357,6 +385,7 @@ export function registerStripeWebhook(app: Express) {
           }
         }
 
+        } // Other Stripe flows are unchanged.
         if (ledgerClaim.tracked) {
           await markStripeFinancialEventProcessed(
             prisma,

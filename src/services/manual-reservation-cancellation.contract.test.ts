@@ -87,7 +87,11 @@ test("cancellation records the host actor without changing manual payment state"
   assert.doesNotMatch(cancellationUpdate, /paymentState/);
   assert.doesNotMatch(cancellationUpdate, /hostPayoutStatus/);
   assert.doesNotMatch(cancellationUpdate, /cancellationRefund/);
-  assert.doesNotMatch(source, /stripe/i);
+  // The optional link-paid flow is explicitly rejected before legacy mutation.
+  // This legacy action still must not call the payment provider or issue refunds.
+  assert.doesNotMatch(source, /from ["'][^"']*billing\/stripe|stripe\.refunds|createDirectBookingStripeRefund/i);
+  const paymentGuard = source.indexOf("if (isManualStripeLinkReservation(reservation))");
+  assert.ok(paymentGuard >= 0 && paymentGuard < source.indexOf("const cancellationUpdate = await tx.reservation.updateMany"));
 });
 
 test("already cancelled reservations return idempotently without replaying operations", async () => {
