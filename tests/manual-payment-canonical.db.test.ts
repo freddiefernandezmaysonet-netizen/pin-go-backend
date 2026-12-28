@@ -136,9 +136,9 @@ test("actual HTTP endpoints authorize tenant and price, hold inventory then retu
   async retrieve(id,_p,o){assert.equal(o.stripeAccount,"acct_httpfixture");return sessions.get(id)!;},
   async expire(id,_p,o){assert.equal(o.stripeAccount,"acct_httpfixture");const s=sessions.get(id)!;s.status="expired";return s;}
  }},paymentIntents:{async retrieve(){throw Error("NO_PAYMENT_IN_THIS_TEST");}}};
- let enabled=false,noticeSends=0;
+ let enabled=false,management=false,noticeSends=0;
  const app=express();app.use(express.json());
- app.use(createManualPaymentRouter({prisma,ports:canonicalManualPaymentPorts,stripe,live:false,enabled:()=>enabled,now:()=>new Date(),appOrigin:"https://app.pin-ngo.com/",
+ app.use(createManualPaymentRouter({prisma,ports:canonicalManualPaymentPorts,stripe,live:false,enabled:()=>enabled,managementEnabled:()=>management,now:()=>new Date(),appOrigin:"https://app.pin-ngo.com/",
   calculate:calculateDirectBookingPricing,policy:buildCancellationPolicySnapshot,
   sendNotice:async(msg,key)=>{noticeSends++;assert.equal(msg.to,"guest@example.invalid");assert.match(msg.text,/confirmará únicamente cuando Stripe confirme/);assert.ok(key.startsWith("pingo-manual-pay-notice-v1:"));assert.match(msg.text,/https:\/\/checkout.stripe.com/);assert.doesNotMatch(msg.text,/https:\/\/[^\s]*recover/i);return "mock-resend-receipt";},
   auth:(req,_res,next)=>{(req as any).user={orgId:req.header("x-fixture-org")??org.id,role:req.header("x-fixture-role")??"ORG_ADMIN"};next();},
@@ -174,11 +174,23 @@ test("actual HTTP endpoints authorize tenant and price, hold inventory then retu
   const replay=await call("POST",ep,{});assert.equal(replay.status,200);assert.equal(noticeSends,1);
   const bad=await call("POST",path,{...input,guestName:"Different"});assert.equal(bad.data.error,"IDEMPOTENCY_CONFLICT");
   const cancel=path+"/"+a.data.request.id+"/cancel";
+  // Drain mode: no new request or provider link issuance. The existing unpaid
+  // link remains visible and cancellable to exactly the authorized admin.
+  enabled=false;management=true;
+  const pausedList=await call("GET",path);
+  assert.equal(pausedList.status,200);assert.equal(pausedList.data.items.length,1);
+  assert.equal(pausedList.data.items[0].canCancel,true);assert.equal(pausedList.data.items[0].canEmail,false);
+  assert.equal((await call("GET",path,undefined,{"x-fixture-role":"MEMBER"})).status,404);
+  assert.equal((await call("POST",path,{...input,clientRequestId:"pause-no-new"})).status,404);
+  assert.equal((await call("POST",path+"/date-increase",{})).status,404);
+  assert.equal((await call("POST",path+"/"+a.data.request.id+"/link",{})).status,404);
+  assert.equal((await call("POST",ep,{})).status,404);
+  assert.equal(creates,1);assert.equal(noticeSends,1);
   assert.equal((await call("POST",cancel,{},{"x-fixture-org":"other"})).status,404);
   const closed=await call("POST",cancel,{});assert.equal(closed.status,200);assert.equal(closed.data.request.state,"CLOSED_UNPAID");
   assert.equal(closed.data.request.canEmail,false);assert.equal(closed.data.request.canCancel,false);
   assert.equal(await prisma.propertyBlockedDate.count({where:{propertyId:prop.id}}),0);
-  assert.equal((await call("POST",path+"/"+a.data.request.id+"/link",{})).status,409);
+  assert.equal((await call("POST",path+"/"+a.data.request.id+"/link",{})).status,404);
   assert.equal((await call("POST",cancel,{})).data.kind,"CLOSED");
  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
@@ -306,6 +318,7 @@ test("periodic recovery picks committed, never-claimed paid bookings only; concu
  assert.equal((await processPendingManualPaidActivations(prisma,mock)).attempted,0);
 });
 
+import {manualPaymentIssuanceEnabled,manualPaymentManagementEnabled} from "../src/services/manual-reservation-payment.runtime";
 import stripeSdk from "../src/billing/stripe";
 import {registerStripeWebhook} from "../src/webhooks/stripe.webhook";
 test("mounted Stripe webhook verifies real signatures and ledger, then authoritative paid evidence activates once without substituting payer for guest",async()=>{
@@ -327,6 +340,10 @@ test("mounted Stripe webhook verifies real signatures and ledger, then authorita
   return {id,object:"payment_intent",livemode:false,amount:r.amountCents,currency:r.currency,metadata,status:piStatus,amount_received:received};
  }) as typeof priorPi;
  const secret="whsec_fixture_not_a_real_secret";
+ const oldIssue=process.env.MANUAL_STRIPE_PAYMENT_ENABLED,oldManage=process.env.MANUAL_STRIPE_PAYMENT_RECOVERY_ENABLED;
+ process.env.MANUAL_STRIPE_PAYMENT_ENABLED="false";
+ process.env.MANUAL_STRIPE_PAYMENT_RECOVERY_ENABLED="true";
+ assert.equal(manualPaymentIssuanceEnabled(),false);assert.equal(manualPaymentManagementEnabled(),true);
  process.env.STRIPE_WEBHOOK_SECRET=secret;
  const app=express();registerStripeWebhook(app);
  const server=app.listen(0,"127.0.0.1");await new Promise<void>(resolve=>server.once("listening",resolve));
@@ -420,6 +437,8 @@ test("mounted Stripe webhook verifies real signatures and ledger, then authorita
  }finally{
   globalThis.fetch=originalFetch;
   stripeSdk.checkout.sessions.retrieve=priorSession;stripeSdk.paymentIntents.retrieve=priorPi;
+  if(oldIssue===undefined)delete process.env.MANUAL_STRIPE_PAYMENT_ENABLED;else process.env.MANUAL_STRIPE_PAYMENT_ENABLED=oldIssue;
+  if(oldManage===undefined)delete process.env.MANUAL_STRIPE_PAYMENT_RECOVERY_ENABLED;else process.env.MANUAL_STRIPE_PAYMENT_RECOVERY_ENABLED=oldManage;
   await new Promise<void>(resolve=>server.close(()=>resolve()));
  }
 });
@@ -1321,13 +1340,13 @@ test("withdraw or decline pending review preserves original dates and money, no 
 });
 
 test("mounted guest review + authenticated host approval + signed Connect refund events preserve scope and single refund",async()=>{
- const f=await pendingReductionFixture(70);let calls=0;
+ const f=await pendingReductionFixture(70);let calls=0,issuance=true;
  const app=express(),secret="whsec_manual_reduction_70";
  const oldSecret=process.env.STRIPE_WEBHOOK_SECRET;process.env.STRIPE_WEBHOOK_SECRET=secret;
  const oldRetrieve=stripeSdk.refunds.retrieve;
  stripeSdk.refunds.retrieve=(async(id:string,p:Stripe.RefundRetrieveParams,o:Stripe.RequestOptions)=>{calls++;return f.stripe.refunds.retrieve(id,p,o);}) as typeof oldRetrieve;
  registerStripeWebhook(app);
- app.use(express.json(),createPublicManualReductionRouter(f.deps,()=>true));
+ app.use(express.json(),createPublicManualReductionRouter(f.deps,()=>issuance,()=>true));
  app.use(createDashboardManualReductionRouter({prisma,stripe:f.stripe,enabled:()=>true,now:()=>f.approval.now,live:()=>false,reconcile:async()=>{},
    auth:(r,_s,next)=>{(r as any).user={id:"fixture-admin",orgId:r.header("x-org")??f.request.organizationId,role:r.header("x-role")??"ORG_ADMIN"};next();}}));
  const server=app.listen(0,"127.0.0.1");await new Promise<void>(resolve=>server.once("listening",resolve));const port=(server.address() as {port:number}).port;
@@ -1340,12 +1359,18 @@ test("mounted guest review + authenticated host approval + signed Connect refund
  try{
   assert.equal((await post("GET","/manage/not_the_guest/manual-reduction")).status,404);
   const initial=await post("GET",gp);assert.equal(initial.body.status,"HOST_APPROVAL_REQUIRED");
+  issuance=false;
+  const paused=await post("GET",gp);assert.equal(paused.status,200);assert.equal(paused.body.status,"HOST_APPROVAL_REQUIRED");assert.equal(paused.body.available,false);
+  assert.equal((await post("POST",gp+"/preview",{checkInDate:f.input.checkInDate,checkOutDate:f.input.checkOutDate})).status,404);
+  assert.equal((await post("POST",gp+"/confirm",{})).status,404);
   assert.equal((await post("POST",gp+"/withdraw",{reference:f.decision.reference})).status,200);
+  issuance=true;
   const preview=await post("POST",gp+"/preview",{checkInDate:f.input.checkInDate,checkOutDate:f.input.checkOutDate});
   assert.equal(preview.status,200,JSON.stringify(preview.body));
   const guest=await post("POST",gp+"/confirm",{checkInDate:f.input.checkInDate,checkOutDate:f.input.checkOutDate,
     expectedFingerprint:preview.body.preview.fingerprint,clientRequestId:"http-reduction-70",acceptNoRefundReduction:false});
   assert.equal(guest.status,200);assert.equal(guest.body.status,"HOST_APPROVAL_REQUIRED");
+  issuance=false; // existing host approval and signed refund readback must survive pause
   const approval={reference:guest.body.reference,expectedRefundCents:5000};
   assert.equal((await post("POST",hp+"/approve",approval,{"x-role":"MEMBER"})).status,403);
   assert.equal((await post("POST",hp+"/approve",approval,{"x-org":"unrelated"})).status,404);

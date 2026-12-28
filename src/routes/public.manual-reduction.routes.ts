@@ -1,6 +1,8 @@
+import {manualPaymentIssuanceEnabled,manualPaymentManagementEnabled} from "../services/manual-reservation-payment.runtime";
 import {Router,type Response} from "express";
 import {manualGuestReductionOptions,previewManualGuestReduction,confirmManualGuestReduction,withdrawManualGuestReduction,ManualReservationDateChangeError,type ManualReservationDateChangeDependencies} from "../services/manual-reservation-date-change.service";
-export function createPublicManualReductionRouter(deps?:ManualReservationDateChangeDependencies,enabled=()=>process.env.MANUAL_STRIPE_PAYMENT_ENABLED==="true"){
+export function createPublicManualReductionRouter(deps?:ManualReservationDateChangeDependencies,enabled=manualPaymentIssuanceEnabled,managementEnabled=manualPaymentManagementEnabled){
+ const canManage=()=>enabled()||managementEnabled();
  const router=Router(),path="/manage/:guestToken/manual-reduction";
  function fail(res:Response,error:unknown){
    const code=error instanceof ManualReservationDateChangeError?error.code:error instanceof Error?error.message:"UNEXPECTED";
@@ -12,8 +14,9 @@ export function createPublicManualReductionRouter(deps?:ManualReservationDateCha
    return res.status(statuses[code]??503).json({ok:false,error:statuses[code]?code:"MANUAL_REDUCTION_NOT_CONFIRMED"});
  }
  router.get(path,async(req,res)=>{
-  if(!enabled())return res.status(404).json({ok:false,error:"MANUAL_REDUCTION_NOT_AVAILABLE"});
-  try{return res.json({ok:true,...await manualGuestReductionOptions(String(req.params.guestToken),deps)});}catch(e){return fail(res,e);}
+  if(!canManage())return res.status(404).json({ok:false,error:"MANUAL_REDUCTION_NOT_AVAILABLE"});
+  try{const options=await manualGuestReductionOptions(String(req.params.guestToken),deps);
+    return res.json({ok:true,...options,available:enabled()&&options.available});}catch(e){return fail(res,e);}
  });
  router.post(path+"/preview",async(req,res)=>{
   if(!enabled())return res.status(404).json({ok:false,error:"MANUAL_REDUCTION_NOT_AVAILABLE"});
@@ -34,7 +37,7 @@ export function createPublicManualReductionRouter(deps?:ManualReservationDateCha
   }catch(e){return fail(res,e);}
  });
  router.post(path+"/withdraw",async(req,res)=>{
-  if(!enabled())return res.status(404).json({ok:false,error:"MANUAL_REDUCTION_NOT_AVAILABLE"});
+  if(!canManage())return res.status(404).json({ok:false,error:"MANUAL_REDUCTION_NOT_AVAILABLE"});
   try{return res.json({ok:true,...await withdrawManualGuestReduction(String(req.params.guestToken),String(req.body?.reference??""),deps)});}catch(e){return fail(res,e);}
  });
  return router;

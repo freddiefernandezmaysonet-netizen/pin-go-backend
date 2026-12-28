@@ -21,11 +21,11 @@ import {
 import { GuestContactRecoveryError, recoverChannexGuestContactByHost } from "../services/ota-guest-contact-host-recovery.service";
 
 import stripe from "../billing/stripe";
-import {manualStripeLiveMode} from "../services/manual-reservation-payment.runtime";
+import {manualStripeLiveMode,manualPaymentManagementEnabled} from "../services/manual-reservation-payment.runtime";
 import {createDashboardManualReductionRouter} from "./dashboard.manual-reduction.routes";
 const prisma = new PrismaClient();
 export const dashboardReservationsRouter = Router();
-dashboardReservationsRouter.use(createDashboardManualReductionRouter({prisma,stripe,auth:requireAuth,enabled:manualPaymentFeatureEnabled,live:()=>manualStripeLiveMode(),now:()=>new Date()}));
+dashboardReservationsRouter.use(createDashboardManualReductionRouter({prisma,stripe,auth:requireAuth,enabled:manualPaymentManagementEnabled,live:()=>manualStripeLiveMode(),now:()=>new Date()}));
 
 function getOperationalStatus(r: {
   status: ReservationStatus;
@@ -415,7 +415,7 @@ dashboardReservationsRouter.get(
     const manualStripeCancellation=manualStripePayment?await getManualStripeCancellationStatus(prisma,reservation.id,orgId):null;
     return res.json({
       id: reservation.id,
-      ...(manualStripePayment?{manualStripePayment:true,manualStripePaymentLinksEnabled:manualPaymentFeatureEnabled()&&manualPaymentHostEligible(user.role),manualStripeCancellation:manualStripeCancellation?{
+      ...(manualStripePayment?{manualStripePayment:true,manualStripePaymentLinksEnabled:manualPaymentFeatureEnabled()&&manualPaymentHostEligible(user.role),manualStripePaymentManagementEnabled:manualPaymentManagementEnabled()&&manualPaymentHostEligible(user.role),manualStripeCancellation:manualStripeCancellation?{
         disposition:manualStripeCancellation.disposition,refundState:manualStripeCancellation.refundState,
         amountDueCents:manualStripeCancellation.amountDueCents,confirmedRefundCents:manualStripeCancellation.confirmedRefundCents,pendingRefundCents:manualStripeCancellation.pendingRefundCents,disputedRefundCents:manualStripeCancellation.disputedRefundCents,operationsState:manualStripeCancellation.operationsState}:null}:{}),
       reservationNumber: reservation.reservationNumber,

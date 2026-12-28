@@ -12,10 +12,11 @@ import {startPaidManualDateIncreaseByHost, ManualReservationDateChangeError} fro
 import {reconcileReservation} from "../services/reservation.reconcile.service";
 import {persistChannexAriReservationIntent} from "../pms/outbound/channex-ari-reservation-producer.service";
 import {checkPropertyAvailability} from "../services/availability.service";
+import {manualPaymentIssuanceEnabled} from "../services/manual-reservation-payment.runtime";
 import {resolveGuestLanguage} from "../services/guest-language.service";
 
 export function manualPaymentFeatureEnabled(env:NodeJS.ProcessEnv=process.env){
- return env.MANUAL_STRIPE_PAYMENT_ENABLED==="true";
+ return manualPaymentIssuanceEnabled(env);
 }
 const adminRoles=new Set(["ADMIN","ORG_ADMIN","PLATFORM_ADMIN"]);
 export function manualPaymentHostEligible(role:unknown) {return typeof role==="string"&&adminRoles.has(role);}
@@ -28,15 +29,16 @@ function localDate(day:string,time:string,tz:string){
  return result;
 }
 type Dependencies={prisma:PrismaClient;ports:Ports;stripe:StripePort;auth:RequestHandler;admin:RequestHandler;
- enabled:()=>boolean;live:boolean;appOrigin:string;now:()=>Date;
+ enabled:()=>boolean;managementEnabled?:()=>boolean;live:boolean;appOrigin:string;now:()=>Date;
  calculate:typeof calculateDirectBookingPricing;policy:typeof buildCancellationPolicySnapshot;sendNotice?:SendPaymentNotice};
 const rowQuery='SELECT * FROM "ManualReservationPaymentRequest"';
 const routePath="/api/dashboard/properties/:id/manual-payment-requests";
 export function createManualPaymentRouter(d:Dependencies){
  const router=Router(),db=d.prisma as unknown as DB;
- async function property(req:Request){
+ const canManage=()=>d.enabled()||(d.managementEnabled?.()??false);
+ async function property(req:Request,issue=false){
    const user=(req as any).user;const id=String(req.params.id??"");
-   if(!d.enabled())throw Error("FEATURE_DISABLED");
+   if(!(issue?d.enabled():canManage()))throw Error("FEATURE_DISABLED");
    if(!user?.orgId||!manualPaymentHostEligible(user.role))throw Error("PROPERTY_NOT_AUTHORIZED");
    const p=await d.prisma.property.findFirst({where:{id,organizationId:user.orgId,status:"ACTIVE"},select:{
      id:true,name:true,organizationId:true,timezone:true,checkInTime:true,checkOutTime:true,
@@ -58,7 +60,7 @@ export function createManualPaymentRouter(d:Dependencies){
      ...(r.targetReservationId?{kind:"DATE_CHANGE",targetReservationId:r.targetReservationId}:{}),
      ...(r.reviewReason==="PAYMENT_CONFIRMED_AFTER_ARRIVAL_CUTOFF"||r.reviewReason==="PAYMENT_LINK_WINDOW_UNAVAILABLE"?{reviewReason:r.reviewReason}:{}),
      cancelRequested:!!r.cancelRequestedAt,canCancel:["HOLD_STAGED","AWAITING_PAYMENT","PROCESSING"].includes(r.state),
-     canEmail:!!d.sendNotice&&!r.cancelRequestedAt&&r.state==="AWAITING_PAYMENT"&&!!recipientForPaymentNotice(r),
+     canEmail:d.enabled()&&!!d.sendNotice&&!r.cancelRequestedAt&&r.state==="AWAITING_PAYMENT"&&!!recipientForPaymentNotice(r),
      ...(reservation?.reservationNumber?{reservationNumber:reservation.reservationNumber}:{})};
  }
  async function link(r:StoredRequest){
@@ -91,7 +93,7 @@ export function createManualPaymentRouter(d:Dependencies){
  });
  router.post(routePath,d.auth,d.admin,async(req,res)=>{
    try{
-     const p=await property(req),x=req.body??{},name=typeof x.guestName==="string"?x.guestName.trim():"";
+     const p=await property(req,true),x=req.body??{},name=typeof x.guestName==="string"?x.guestName.trim():"";
      const email=typeof x.guestEmail==="string"?x.guestEmail.trim()||null:null;
      const phone=typeof x.guestPhone==="string"?x.guestPhone.trim()||null:null;
      const lang=resolveGuestLanguage(x.preferredLanguage);
@@ -132,7 +134,7 @@ export function createManualPaymentRouter(d:Dependencies){
  // settlement and applies the date change once; never create a new booking.
  router.post(routePath+"/date-increase",d.auth,d.admin,async(req,res)=>{
    try{
-     const p=await property(req),x=req.body??{},user=(req as any).user;
+     const p=await property(req,true),x=req.body??{},user=(req as any).user;
      if(typeof x.reservationId!=="string"||!x.reservationId||
        !validDay(x.checkInDate)||!validDay(x.checkOutDate)||x.checkOutDate<=x.checkInDate||
        typeof x.expectedReservationUpdatedAt!=="string"||!Number.isFinite(Date.parse(x.expectedReservationUpdatedAt))||
@@ -146,7 +148,7 @@ export function createManualPaymentRouter(d:Dependencies){
    }catch(e){return fail(res,e);}
  });
  router.post(routePath+"/:requestId/link",d.auth,d.admin,async(req,res)=>{
-   try{const p=await property(req);const [row]=await listed(p.organizationId,p.id,String(req.params.requestId));
+   try{const p=await property(req,true);const [row]=await listed(p.organizationId,p.id,String(req.params.requestId));
       if(!row)throw Error("REQUEST_NOT_FOUND");return res.json(await link(row));
    }catch(e){return fail(res,e);}
  });
@@ -159,7 +161,7 @@ export function createManualPaymentRouter(d:Dependencies){
    }catch(e){return fail(res,e);}
  });
  router.post(routePath+"/:requestId/email",d.auth,d.admin,async(req,res)=>{
-   try{const p=await property(req);if(!d.sendNotice)throw Error("PAYMENT_NOTICE_UNAVAILABLE");
+   try{const p=await property(req,true);if(!d.sendNotice)throw Error("PAYMENT_NOTICE_UNAVAILABLE");
      const result=await sendManualPaymentNotice({prisma:d.prisma,ports:d.ports,stripe:d.stripe,send:d.sendNotice,
        organizationId:p.organizationId,propertyId:p.id,requestId:String(req.params.requestId),live:d.live,appOrigin:d.appOrigin,now:d.now()});
      return res.status(result.status==="SENT"?200:409).json(result);

@@ -1,3 +1,4 @@
+import {manualPaymentManagementEnabled} from "./manual-reservation-payment.runtime";
 import {isManualStripeLinkReservation,verifiedManualStripeLinkReservation} from "./manual-reservation-payment-origin";
 import {prepareManualStripeCancellation,getManualStripeCancellationStatus,processManualStripeCancellationRefund,reconcileManualStripeRefundFinancialState,runManualStripeCancellationOperations} from "./manual-reservation-payment-refund";
 import { capturePinAIReservationService } from "../pin-ai/reservation-service-evidence.js";
@@ -806,7 +807,7 @@ reservation: {
   checkOut: reservation.checkOut,
   status: reservation.status,
   paymentState: reservation.paymentState,
-  ...(isManualStripeLinkReservation(reservation)?{manualStripePayment:true,manualStripeReduction:process.env.MANUAL_STRIPE_PAYMENT_ENABLED==="true"&&managementPhase==="PRE_STAY",
+  ...(isManualStripeLinkReservation(reservation)?{manualStripePayment:true,manualStripeReduction:manualPaymentManagementEnabled()&&managementPhase==="PRE_STAY",
     amountCollected:Number(reservation.amountCollected??0),preferredLanguage:reservation.preferredLanguage??"en"}:{}),
   totalAmount: reservation.totalAmount
     ? Number(reservation.totalAmount)
