@@ -1,3 +1,4 @@
+import {isManualStripeLinkReservation} from "./manual-reservation-payment-origin";
 import { PIN_AI_HYBRID_BILLING_TERMS } from "../pin-ai/billing-terms.js";
 import { hasDemoMarker } from "./internal-demo-scope.js";
 import {
@@ -218,6 +219,8 @@ export async function refundDirectBookingReservation({
     });
   }
 
+  if(isManualStripeLinkReservation(reservation))throw new DirectBookingRefundError({code:"MANUAL_STRIPE_CANCELLATION_REQUIRED",
+    message:"Use the manual Stripe reservation cancellation workflow.",statusCode:409});
   if (!isDirectBookingReservation(reservation)) {
     throw new DirectBookingRefundError({
       code: "NOT_DIRECT_BOOKING_RESERVATION",

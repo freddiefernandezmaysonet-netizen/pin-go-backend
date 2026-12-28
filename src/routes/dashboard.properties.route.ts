@@ -53,7 +53,25 @@ export function isValidPropertyTime(value: string): boolean {
 }
 
 const prisma = new PrismaClient();
+import stripe from "../billing/stripe";
+import {requireOrgAdmin} from "../middleware/requireOrgAdmin";
+import {createManualPaymentRouter,manualPaymentFeatureEnabled,manualPaymentHostEligible} from "./dashboard.manual-payment.routes";
+import {canonicalManualPaymentPorts} from "../services/manual-reservation-payment.canonical";
+import {manualStripeLiveMode,runtimeManualPaymentNotice} from "../services/manual-reservation-payment.runtime";
+
 export const dashboardPropertiesRouter = Router();
+
+// Feature remains disabled by default. New route registration is independent
+// of the existing manual reservation, calendar, and distribution routes.
+if(manualPaymentFeatureEnabled()){
+  dashboardPropertiesRouter.use(createManualPaymentRouter({
+    prisma,ports:canonicalManualPaymentPorts,stripe,auth:requireAuth,admin:requireOrgAdmin,
+    enabled:manualPaymentFeatureEnabled,live:manualStripeLiveMode(),
+    appOrigin:"https://app.pin-ngo.com/",now:()=>new Date(),
+    calculate:calculateDirectBookingPricing,policy:buildCancellationPolicySnapshot,
+    sendNotice:runtimeManualPaymentNotice(),
+  }));
+}
 
 function getOperationalStatus(r: {
   status: ReservationStatus;
@@ -476,9 +494,14 @@ dashboardPropertiesRouter.get(
         });
       }
 
+      let manualStripePaymentEnabled=false;
+      if(manualPaymentFeatureEnabled()&&property.status==="ACTIVE"&&manualPaymentHostEligible(user.role)){
+        const org=await prisma.organization.findUnique({where:{id:orgId},select:{stripeConnectAccountId:true,stripeConnectChargesEnabled:true}});
+        manualStripePaymentEnabled=!!org?.stripeConnectAccountId&&org.stripeConnectChargesEnabled;
+      }
       return res.json({
         ok: true,
-        item: property,
+        item: {...property,manualStripePaymentEnabled},
       });
     } catch (error: any) {
       console.error("GET /api/dashboard/properties/:id error", error);

@@ -33,6 +33,7 @@ dashboardManualReservationDateChangeRouter.post(
       const user = (req as any).user;
       const result = await previewManualReservationDateChangeByHost({
         organizationId: String(user.orgId ?? "").trim(),
+        requestedByRole: String(user.role ?? ""),
         reservationId: String(req.params.id ?? "").trim(),
         checkInDate: String(req.body?.checkInDate ?? "").trim(),
         checkOutDate: String(req.body?.checkOutDate ?? "").trim(),
@@ -57,6 +58,7 @@ dashboardManualReservationDateChangeRouter.patch(
 
       const result = await changeManualReservationDatesByHost({
         organizationId: String(user.orgId ?? "").trim(),
+        requestedByRole: String(user.role ?? ""),
         reservationId: String(req.params.id ?? "").trim(),
         checkInDate: String(req.body?.checkInDate ?? "").trim(),
         checkOutDate: String(req.body?.checkOutDate ?? "").trim(),

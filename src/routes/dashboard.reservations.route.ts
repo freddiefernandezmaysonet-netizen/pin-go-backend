@@ -5,6 +5,9 @@ import {
   PaymentState,
 } from "@prisma/client";
 import { Router } from "express";
+import {isManualStripeLinkReservation} from "../services/manual-reservation-payment-origin";
+import {manualPaymentHostEligible,manualPaymentFeatureEnabled} from "./dashboard.manual-payment.routes";
+import {getManualStripeCancellationStatus} from "../services/manual-reservation-payment-refund";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { requireAuth } from "../middleware/requireAuth";
 import {
@@ -17,8 +20,12 @@ import {
 } from "../services/manual-reservation-cancellation.service";
 import { GuestContactRecoveryError, recoverChannexGuestContactByHost } from "../services/ota-guest-contact-host-recovery.service";
 
+import stripe from "../billing/stripe";
+import {manualStripeLiveMode} from "../services/manual-reservation-payment.runtime";
+import {createDashboardManualReductionRouter} from "./dashboard.manual-reduction.routes";
 const prisma = new PrismaClient();
 export const dashboardReservationsRouter = Router();
+dashboardReservationsRouter.use(createDashboardManualReductionRouter({prisma,stripe,auth:requireAuth,enabled:manualPaymentFeatureEnabled,live:()=>manualStripeLiveMode(),now:()=>new Date()}));
 
 function getOperationalStatus(r: {
   status: ReservationStatus;
@@ -290,6 +297,7 @@ dashboardReservationsRouter.get(
         source: true,
         externalProvider: true,
         externalId: true,
+        externalRaw: true,
         selectedAmenityIds: true,
         pricingBreakdown: true,
         stripeCheckoutSessionId: true,
@@ -403,8 +411,13 @@ dashboardReservationsRouter.get(
       });
     }
 
+    const manualStripePayment=isManualStripeLinkReservation(reservation);
+    const manualStripeCancellation=manualStripePayment?await getManualStripeCancellationStatus(prisma,reservation.id,orgId):null;
     return res.json({
       id: reservation.id,
+      ...(manualStripePayment?{manualStripePayment:true,manualStripePaymentLinksEnabled:manualPaymentFeatureEnabled()&&manualPaymentHostEligible(user.role),manualStripeCancellation:manualStripeCancellation?{
+        disposition:manualStripeCancellation.disposition,refundState:manualStripeCancellation.refundState,
+        amountDueCents:manualStripeCancellation.amountDueCents,confirmedRefundCents:manualStripeCancellation.confirmedRefundCents,pendingRefundCents:manualStripeCancellation.pendingRefundCents,disputedRefundCents:manualStripeCancellation.disputedRefundCents,operationsState:manualStripeCancellation.operationsState}:null}:{}),
       reservationNumber: reservation.reservationNumber,
       guestName: reservation.guestName,
       guestEmail: reservation.guestEmail ?? null,
@@ -583,6 +596,13 @@ dashboardReservationsRouter.patch(
   }
 );
 
+dashboardReservationsRouter.get("/api/dashboard/reservations/:id/manual-stripe-cancellation",requireAuth,async(req,res)=>{
+  try{const user=(req as any).user;if(!user?.orgId||!manualPaymentHostEligible(user.role))return res.status(403).json({ok:false});
+    const state=await getManualStripeCancellationStatus(prisma,String(req.params.id),user.orgId);
+    return res.json({status:state?{disposition:state.disposition,refundState:state.refundState,amountDueCents:state.amountDueCents,confirmedRefundCents:state.confirmedRefundCents,pendingRefundCents:state.pendingRefundCents,disputedRefundCents:state.disputedRefundCents,operationsState:state.operationsState}:null});
+  }catch{return res.status(503).json({ok:false});}
+});
+
 dashboardReservationsRouter.post(
   "/api/dashboard/reservations/:id/cancel-manual",
   requireAuth,
@@ -610,6 +630,7 @@ dashboardReservationsRouter.post(
         reservationId,
         reason,
         requestedByUserId,
+        requestedByRole:user.role,
       });
 
       return res.json(result);
@@ -670,6 +691,12 @@ dashboardReservationsRouter.post(
           : typeof user.userId === "string"
           ? user.userId
           : null;
+
+      const paymentOrigin=await prisma.reservation.findFirst({where:{id:reservationId,property:{organizationId:orgId}},
+        select:{source:true,externalProvider:true,externalRaw:true}});
+      if(paymentOrigin&&isManualStripeLinkReservation(paymentOrigin)){
+        return res.status(409).json({ok:false,error:"MANUAL_STRIPE_CANCELLATION_REQUIRED",message:"Use the manual Stripe reservation cancellation workflow."});
+      }
 
       const result = await refundDirectBookingReservation({
         organizationId: orgId,
