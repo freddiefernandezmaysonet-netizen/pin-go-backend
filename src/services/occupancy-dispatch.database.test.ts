@@ -38,6 +38,9 @@ test("isolated rate delivery: 429, retry, task evidence and no duplicate", { ski
       await db.propertyNightlyRate.deleteMany({ where: { propertyId } });
       await db.pmsListing.deleteMany({ where: { propertyId } });
       await db.pmsConnection.deleteMany({ where: { organizationId } });
+      await db.apmsAuditEntry.deleteMany({ where: { propertyId } });
+      await db.otaChannelConnection.deleteMany({ where: { propertyId } });
+      await db.distributionProperty.deleteMany({ where: { propertyId } });
       await db.property.deleteMany({ where: { id: propertyId } });
       await db.organization.deleteMany({ where: { id: organizationId } });
     } finally { await db.$disconnect(); }
@@ -52,13 +55,24 @@ test("isolated rate delivery: 429, retry, task evidence and no duplicate", { ski
     occupancyLowThresholdPercent: 20, occupancyLowAdjustmentPercent: -10,
     occupancyHighThresholdPercent: 80, occupancyHighAdjustmentPercent: 20,
   } });
-  await assert.rejects(refresh(), /CONNECTION_NOT_FOUND/);
+  assert.equal(await refresh(), "no_channel");
   assert.equal((await events()).length, 0);
   const connection = await db.pmsConnection.create({ data: { organizationId, provider: "CHANNEX",
     metadata: { connectionType: "WHITE_LABEL_GLOBAL", managedBy: "PinGo" } } });
   await db.pmsListing.create({ data: {
     connectionId: connection.id, propertyId, externalListingId: "test-room",
     metadata: { provider: "CHANNEX", channexPropertyId: "test-property", channexRatePlanId: "test-rate" },
+  } });
+  assert.equal(await refresh(), "no_channel");
+  assert.equal((await events()).length, 0);
+  const distribution = await db.distributionProperty.create({ data: {
+    propertyId, organizationId, provisioningStatus: "READY", externalPropertyId: "test-property",
+    externalPrimaryRoomTypeId: "test-room", externalPrimaryRatePlanId: "test-rate",
+  } });
+  await db.otaChannelConnection.create({ data: {
+    organizationId, propertyId, distributionPropertyId: distribution.id, provider: "AIRBNB",
+    externalConnectionId: "test-channel", status: "ACTIVE",
+    distributionReadiness: "READY", authorizationReadiness: "READY", mappingReadiness: "READY",
   } });
   await db.propertySeason.create({ data: { propertyId, name: "Winter Peak", startMonth: 12,
     startDay: 15, endMonth: 4, endDay: 7, adjustmentPercent: 15 } });
@@ -86,7 +100,8 @@ test("isolated rate delivery: 429, retry, task evidence and no duplicate", { ski
     transport: { async post(endpoint, payload) {
       posts.push({ endpoint, payload });
       return posts.length === 1 ? { status: 429, headers: { "retry-after": "60" } }
-        : { status: 200, data: { data: [{ type: "task", id: "synthetic-acceptance" }] } };
+        : posts.length === 2 ? { status: 200, data: { data: [{ type: "task", id: "synthetic-acceptance" }] } }
+        : { status: 422, data: { errors: [{ title: "synthetic rejection" }] } };
     } },
   });
   const delivery = () => db.channexAriDelivery.findFirstOrThrow({ where: { propertyId } });
@@ -131,4 +146,49 @@ test("isolated rate delivery: 429, retry, task evidence and no duplicate", { ski
   assert.equal(outside.withinWindow, false);
   assert.equal(outside.comparison, "NO_SENT_RATE");
   assert.equal((await events()).length, 1);
+
+  // Two rejected changes: the second has the same amount as an older receipt.
+  // A matching historical receipt cannot establish success of the new event.
+  const rejectNewChange = async (at: Date) => {
+    assert.equal(await refresh(at), "queued");
+    const queued = (await events()).filter(e => e.status === "PENDING");
+    assert.equal(queued.length, 1);
+    const queuedEvent = queued[0]!;
+    assert.equal(queuedEvent.trigger, "OCCUPANCY_WINDOW_REFRESH");
+    const dispatchAt = new Date(+queuedEvent.availableAt + 1000);
+    const materialized = await materializeNextChannexAriOutboxBatch({
+      db, now: dispatchAt, clock: () => dispatchAt,
+      readSnapshot: (client, input) => readChannexAriSnapshot(client, {
+        ...input, calculatePricing: args => calculateDirectBookingPricingWithDependencies(args, {
+          db, now: () => dispatchAt,
+        }),
+      }),
+    });
+    assert.equal(materialized.outcome, "MATERIALIZED", JSON.stringify(materialized));
+    await dispatch(dispatchAt);
+    const exact = await db.distributionOutboxEvent.findUniqueOrThrow({
+      where: { id: queuedEvent.id }, include: { delivery: true },
+    });
+    assert.equal(exact.status, "MERGED");
+    assert.equal(exact.delivery?.status, "DEAD");
+    assert.equal(exact.delivery?.httpStatus, 422);
+    assert.equal(exact.delivery?.sentAt, null);
+    assert.equal(exact.delivery?.channexTaskId, null);
+    const count = (await events()).length;
+    const attempts = posts.length;
+    assert.equal(await refresh(new Date(+dispatchAt + 1000)), "unchanged");
+    await dispatch(new Date(+dispatchAt + 1000));
+    assert.equal((await events()).length, count);
+    assert.equal(posts.length, attempts);
+    return dispatchAt;
+  };
+  const rejectedAt = await rejectNewChange(new Date(+retryAt + 240000));
+  await db.reservation.updateMany({ where: { propertyId }, data: { status: "ACTIVE" } });
+  const replayAt = await rejectNewChange(new Date(+rejectedAt + 240000));
+  const historical = await inspectOccupancyRate(db, organizationId, propertyId, "2027-02-16", replayAt);
+  assert.equal(historical.expectedCents, 18300);
+  assert.equal(historical.comparison, "MATCH_LAST_SENT");
+  assert.equal(historical.latestNonSent?.status, "DEAD");
+  assert.equal((await events()).length, 3);
+  assert.equal(posts.length, 4);
 });

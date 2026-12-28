@@ -29,7 +29,7 @@ export function createOccupancyRefreshScheduler(deps: SchedulerDependencies) {
     const work = Promise.resolve().then(async () => {
       try {
         const properties = await deps.discover();
-        const counts = { discovered: properties.length, checked: 0, queued: 0, unchanged: 0, disabled: 0, busy: 0, failed: 0, other: 0 };
+        const counts = { discovered: properties.length, checked: 0, queued: 0, unchanged: 0, disabled: 0, no_channel: 0, busy: 0, failed: 0, other: 0 };
         for (const propertyId of properties) {
           if (stopped) break;
           counts.checked++;
@@ -38,7 +38,7 @@ export function createOccupancyRefreshScheduler(deps: SchedulerDependencies) {
             if (outcome === "queued") {
               counts.queued++;
               deps.log("occupancy rates queued", { propertyId });
-            } else if (outcome === "unchanged" || outcome === "disabled" || outcome === "busy") {
+            } else if (outcome === "unchanged" || outcome === "disabled" || outcome === "no_channel" || outcome === "busy") {
               counts[outcome]++;
             } else {
               counts.other++;
