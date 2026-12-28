@@ -2622,6 +2622,8 @@ if (!ttlockLockId) {
 let shuttingDown = false;
 let tickRunning = false;
 let cleaningRecoveryRunning = false;
+let manualPaymentRecoveryRunning = false;
+let lastManualPaymentRecoveryAt = 0;
 let lastGuestAccessAdmissionSafetyAt = 0;
 let lastGuestAccessAmbiguityE15At = 0;
 let lastPinAIConnectBillingAt = 0;
@@ -2638,6 +2640,56 @@ async function tick() {
 
   try {
     const now = new Date();
+
+    // Only enabled after the additive payment tables exist. Keep this separate
+    // from new-link creation so paid bookings still finish if issuance is paused.
+    if (process.env.MANUAL_STRIPE_PAYMENT_RECOVERY_ENABLED === "true" &&
+        !manualPaymentRecoveryRunning && now.getTime() - lastManualPaymentRecoveryAt >= 60_000) {
+      manualPaymentRecoveryRunning = true;
+      lastManualPaymentRecoveryAt = now.getTime();
+      void import("../services/manual-reservation-payment.activation")
+        .then(async m => {
+          const { default: stripe } = await import("../billing/stripe.js");
+          const { reconcilePendingManualPayments } = await import("../services/manual-reservation-payment.stripe");
+          const { canonicalManualPaymentPorts } = await import("../services/manual-reservation-payment.canonical");
+          const { manualStripeLiveMode } = await import("../services/manual-reservation-payment.runtime");
+          // A missing webhook never substitutes for provider evidence.
+          try {
+            const reconciliation = await reconcilePendingManualPayments({
+              db: prisma as unknown as import("../services/manual-reservation-payment.store").DB,
+              ports: canonicalManualPaymentPorts, stripe, live: manualStripeLiveMode(), now, limit: 10,
+            });
+            if (reconciliation.checked || reconciliation.unissuedClosed) log("manual payment status recovery", reconciliation);
+          } catch { errLog("manual payment status recovery failed"); }
+          try {
+            const {recoverManualReductionRefunds,recoverNoRefundReductionOperations}=await import("../services/manual-reservation-reduction-refund");
+            const reduction=await recoverManualReductionRefunds(prisma,stripe,10);
+            if(reduction.checked)log("manual payment date reduction recovery",reduction);
+            const noRefund=await recoverNoRefundReductionOperations(prisma,10);
+            if(noRefund.checked)log("manual no-refund date change recovery",noRefund);
+          }catch{errLog("manual payment date reduction recovery failed");}
+          try {
+            const { reconcileCommittedManualCancellationRefunds }=await import("../services/manual-reservation-payment-refund");
+            const refundResult=await reconcileCommittedManualCancellationRefunds(prisma,stripe,10);
+            if(refundResult.checked)log("manual payment refund recovery",refundResult);
+          } catch {errLog("manual payment refund recovery failed");}
+          try {
+            const { recoverPendingManualStripeCancellationOperations }=await import("../services/manual-reservation-payment-cancellation-runtime");
+            const cancellationResult=await recoverPendingManualStripeCancellationOperations(prisma,10);
+            if(cancellationResult.checked)log("manual payment cancellation recovery",cancellationResult);
+          } catch {errLog("manual payment cancellation recovery failed");}
+          try {
+            const {reconcileReservation}=await import("../services/reservation.reconcile.service");
+            const dates=await m.processPendingManualPaidDateChanges(prisma,reconcileReservation,10);
+            if(dates.checked)log("manual payment date change recovery",dates);
+          } catch {errLog("manual payment date change recovery failed");}
+          const result = await m.processPendingManualPaidActivations(prisma,
+            m.createCanonicalActivationPorts(prisma, "https://api.pin-ngo.com/"), 10);
+          if (result.attempted) log("manual payment activation recovery", result);
+        })
+        .catch(() => errLog("manual payment activation recovery failed"))
+        .finally(() => { manualPaymentRecoveryRunning = false; });
+    }
 
     // Gateway recovery must not delay guest check-ins/check-outs in this tick.
     // One background batch at a time; the durable NFC claim owns each command.

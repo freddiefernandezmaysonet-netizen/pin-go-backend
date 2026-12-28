@@ -47,7 +47,9 @@ import {
 
 export const publicBookingDb = new PrismaClient();
 const prisma = publicBookingDb;
+import {createPublicManualReductionRouter} from "./public.manual-reduction.routes";
 const publicBookingRouter = Router();
+publicBookingRouter.use(createPublicManualReductionRouter());
 publicBookingRouter.use(damagePaymentAuthorizationRouter(prisma));
 publicBookingRouter.use(buildCheckoutStatusRouter(prisma));
 

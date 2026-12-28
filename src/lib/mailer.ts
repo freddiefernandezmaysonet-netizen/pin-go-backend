@@ -706,6 +706,8 @@ function getRefundExecutionTitle(
     return isSpanish ? "Reservación cancelada sin reembolso" : "Reservation cancelled with no refund";
   }
 
+  if(value==="REFUND_PENDING_STRIPE")return isSpanish?"Reembolso pendiente de Stripe":"Refund pending Stripe confirmation";
+  if(value==="REFUND_REVIEW_STRIPE")return isSpanish?"Reembolso requiere revisión":"Refund requires review";
   if (value === "REFUND_PENDING_PROPERTY_WORKFLOW") {
     return isSpanish ? "Reembolso pendiente del proceso de la propiedad" : "Refund pending property workflow";
   }
@@ -752,6 +754,8 @@ function getRefundExecutionBody({
       : "Pin&Go cancelled the reservation. No refund is due according to the cancellation policy accepted at booking.";
   }
 
+  if(refundExecution==="REFUND_PENDING_STRIPE")return isSpanish?"La reservación fue cancelada. Stripe todavía no ha confirmado el reembolso.":"The reservation was cancelled. Stripe has not yet confirmed the refund.";
+  if(refundExecution==="REFUND_REVIEW_STRIPE")return isSpanish?"La reservación fue cancelada. El reembolso requiere revisión; no se ha confirmado la devolución.":"The reservation was cancelled. The refund needs review; return of funds has not been confirmed.";
   if (refundExecution === "REFUND_PENDING_PROPERTY_WORKFLOW") {
     return isSpanish
       ? `Pin&Go canceló la reservación y registró el reembolso elegible de ${amountLabel}. El proceso de la propiedad completará el próximo paso.`

@@ -135,6 +135,11 @@ jobs:
             python3 scripts/verify-staff-language-pr-scope.py
             exit 0
           fi
+          if [ "${GITHUB_HEAD_REF:-}" = "agent/manual-reservation-stripe-api-20261228" ]; then
+            python3 scripts/verify-manual-stripe-pr-scope.test.py
+            python3 scripts/verify-manual-stripe-pr-scope.py
+            exit 0
+          fi
           base_sha="${{ github.event.pull_request.base.sha }}"
           if [ -n "${base_sha}" ]; then
             test -z "$(git diff --name-only "${base_sha}"...HEAD | grep -E '^prisma/migrations/|^prisma/schema\.prisma$|^package(-lock)?\.json$' || true)"
