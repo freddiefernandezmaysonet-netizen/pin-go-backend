@@ -29,16 +29,17 @@ function localDate(day:string,time:string,tz:string){
  return result;
 }
 type Dependencies={prisma:PrismaClient;ports:Ports;stripe:StripePort;auth:RequestHandler;admin:RequestHandler;
- enabled:()=>boolean;managementEnabled?:()=>boolean;live:boolean;appOrigin:string;now:()=>Date;
+ enabled:()=>boolean;enabledForProperty:(propertyId:string)=>boolean;managementEnabled?:()=>boolean;live:boolean;appOrigin:string;now:()=>Date;
  calculate:typeof calculateDirectBookingPricing;policy:typeof buildCancellationPolicySnapshot;sendNotice?:SendPaymentNotice};
 const rowQuery='SELECT * FROM "ManualReservationPaymentRequest"';
 const routePath="/api/dashboard/properties/:id/manual-payment-requests";
 export function createManualPaymentRouter(d:Dependencies){
  const router=Router(),db=d.prisma as unknown as DB;
  const canManage=()=>d.enabled()||(d.managementEnabled?.()??false);
+ const canIssue=(propertyId:string)=>d.enabled()&&d.enabledForProperty(propertyId);
  async function property(req:Request,issue=false){
    const user=(req as any).user;const id=String(req.params.id??"");
-   if(!(issue?d.enabled():canManage()))throw Error("FEATURE_DISABLED");
+   if(!(issue?canIssue(id):canManage()))throw Error("FEATURE_DISABLED");
    if(!user?.orgId||!manualPaymentHostEligible(user.role))throw Error("PROPERTY_NOT_AUTHORIZED");
    const p=await d.prisma.property.findFirst({where:{id,organizationId:user.orgId,status:"ACTIVE"},select:{
      id:true,name:true,organizationId:true,timezone:true,checkInTime:true,checkOutTime:true,
@@ -60,7 +61,7 @@ export function createManualPaymentRouter(d:Dependencies){
      ...(r.targetReservationId?{kind:"DATE_CHANGE",targetReservationId:r.targetReservationId}:{}),
      ...(r.reviewReason==="PAYMENT_CONFIRMED_AFTER_ARRIVAL_CUTOFF"||r.reviewReason==="PAYMENT_LINK_WINDOW_UNAVAILABLE"?{reviewReason:r.reviewReason}:{}),
      cancelRequested:!!r.cancelRequestedAt,canCancel:["HOLD_STAGED","AWAITING_PAYMENT","PROCESSING"].includes(r.state),
-     canEmail:d.enabled()&&!!d.sendNotice&&!r.cancelRequestedAt&&r.state==="AWAITING_PAYMENT"&&!!recipientForPaymentNotice(r),
+     canEmail:canIssue(r.propertyId)&&!!d.sendNotice&&!r.cancelRequestedAt&&r.state==="AWAITING_PAYMENT"&&!!recipientForPaymentNotice(r),
      ...(reservation?.reservationNumber?{reservationNumber:reservation.reservationNumber}:{})};
  }
  async function link(r:StoredRequest){

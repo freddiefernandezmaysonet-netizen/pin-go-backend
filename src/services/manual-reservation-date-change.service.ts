@@ -2,6 +2,7 @@ import {settledBasisForReservation,matchesSettledProviderBalance} from "./manual
 import {readVerifiedManualPaymentBalance,type BalanceStripe} from "./manual-reservation-payment-balance";
 import {reductionRefundSummary,readManualNoRefundOperation,reconcileManualNoRefundOperation} from "./manual-reservation-reduction-refund";
 import {createHash} from "node:crypto";
+import {manualPaymentIssuanceEnabledForProperty} from "./manual-reservation-payment.runtime";
 import type {CancellationPolicySnapshot} from "./cancellation-policy.service";
 import {isManualStripeLinkReservation,verifiedManualStripeLinkReservation} from "./manual-reservation-payment-origin";
 import { PrismaClient, ReservationStatus } from "@prisma/client";
@@ -251,7 +252,7 @@ export async function previewManualReservationDateChangeByHost(input: {
   const reduction=classifyManualReduction(prepared);
   // The quote is never permission to charge, refund, or change dates.
   const paymentAction=currencyMatches&&difference===0&&(!prepared.paidViaStripe||Number(prepared.reservation.amountCollected)===prepared.currentTotal)?"NO_PAYMENT_REQUIRED":
-    currencyMatches&&difference!==null&&difference>0&&prepared.currency==="usd"&&process.env.MANUAL_STRIPE_PAYMENT_ENABLED==="true"
+    currencyMatches&&difference!==null&&difference>0&&prepared.currency==="usd"&&manualPaymentIssuanceEnabledForProperty(prepared.reservation.propertyId)
       ?"ADDITIONAL_PAYMENT_REQUIRED":"PRICE_CHANGE_REVIEW_REQUIRED";
 
   return {
@@ -483,7 +484,7 @@ async function guestReductionScope(token:string,deps:ManualReservationDateChange
    throw Error("MANUAL_REDUCTION_NOT_AVAILABLE");
  return r;
 }
-export async function manualGuestReductionOptions(token:string,deps:ManualReservationDateChangeDependencies=defaultDependencies){
+export async function manualGuestReductionOptions(token:string,deps:ManualReservationDateChangeDependencies=defaultDependencies,canIssue:(propertyId:string)=>boolean=()=>true){
  const r=await guestReductionScope(token,deps);
  const active=await deps.prisma.reservationModification.findFirst({where:{reservationId:r.id,requestSource:MANUAL_REDUCTION_SOURCE,
    status:{in:["HOST_APPROVAL_REQUIRED","APPLIED"]}},orderBy:{createdAt:"desc"}});
@@ -491,11 +492,12 @@ export async function manualGuestReductionOptions(token:string,deps:ManualReserv
    currentCheckOut:formatInTimeZone(r.checkOut,r.property.timezone,"yyyy-MM-dd"),currentTotalAmount:Number(r.totalAmount),
    amountCollected:Number(r.amountCollected),reviewReference:active.id};}
  await assertPaidManualDateChangeState(deps.prisma,r,r.property.organizationId,deps.now());
- return {available:true,currentCheckIn:formatInTimeZone(r.checkIn,r.property.timezone,"yyyy-MM-dd"),currentCheckOut:formatInTimeZone(r.checkOut,r.property.timezone,"yyyy-MM-dd"),
+ return {available:canIssue(r.propertyId),currentCheckIn:formatInTimeZone(r.checkIn,r.property.timezone,"yyyy-MM-dd"),currentCheckOut:formatInTimeZone(r.checkOut,r.property.timezone,"yyyy-MM-dd"),
    currency:r.currency,currentTotalAmount:Number(r.totalAmount),amountCollected:Number(r.amountCollected)};
 }
-async function prepareGuestReduction(input:ReductionInput,deps:ManualReservationDateChangeDependencies){
+async function prepareGuestReduction(input:ReductionInput,deps:ManualReservationDateChangeDependencies,canIssue:(propertyId:string)=>boolean){
  const r=await guestReductionScope(input.guestToken,deps);
+ if(!canIssue(r.propertyId))throw Error("MANUAL_REDUCTION_NOT_AVAILABLE");
  const prepared=await prepareManualReservationDateChange({organizationId:r.property.organizationId,reservationId:r.id,
    expectedPropertyId:r.propertyId,verifiedGuestToken:input.guestToken,checkInDate:input.checkInDate,checkOutDate:input.checkOutDate},deps);
  const policy=classifyManualReduction(prepared);
@@ -507,8 +509,8 @@ async function prepareGuestReduction(input:ReductionInput,deps:ManualReservation
     checkIn:prepared.proposedCheckIn.toISOString(),checkOut:prepared.proposedCheckOut.toISOString(),currentCents,proposedCents,policy,terms})).digest("hex");
  return {r,prepared,policy,currentCents,proposedCents,terms,fingerprint};
 }
-export async function previewManualGuestReduction(input:ReductionInput,deps:ManualReservationDateChangeDependencies=defaultDependencies){
- const p=await prepareGuestReduction(input,deps);
+export async function previewManualGuestReduction(input:ReductionInput,deps:ManualReservationDateChangeDependencies=defaultDependencies,canIssue:(propertyId:string)=>boolean=()=>true){
+ const p=await prepareGuestReduction(input,deps,canIssue);
  return {currentCheckIn:formatInTimeZone(p.r.checkIn,p.prepared.timezone,"yyyy-MM-dd"),currentCheckOut:formatInTimeZone(p.r.checkOut,p.prepared.timezone,"yyyy-MM-dd"),
    proposedCheckIn:input.checkInDate,proposedCheckOut:input.checkOutDate,currentAmount:p.currentCents/100,proposedAmount:p.proposedCents/100,
    amountCollected:Number(p.r.amountCollected),differenceCents:p.proposedCents-p.currentCents,currency:"usd",
@@ -520,9 +522,10 @@ function reductionResult(m:any,replayed:boolean){
    ...(m.status==="APPLIED"?{checkIn:m.proposedCheckIn.toISOString(),checkOut:m.proposedCheckOut.toISOString(),reconciliationNeedsReview:!!m.failureCode}:{})};
 }
 export async function confirmManualGuestReduction(input:ReductionInput&{clientRequestId:string;expectedFingerprint:string;acceptNoRefundReduction:boolean},
- deps:ManualReservationDateChangeDependencies=defaultDependencies){
+ deps:ManualReservationDateChangeDependencies=defaultDependencies,canIssue:(propertyId:string)=>boolean=()=>true){
  if(!/^[-a-zA-Z0-9_]{8,100}$/.test(input.clientRequestId)||!/^[a-f0-9]{64}$/.test(input.expectedFingerprint))throw Error("MANUAL_REDUCTION_PREVIEW_REQUIRED");
  const scope=await guestReductionScope(input.guestToken,deps);
+ if(!canIssue(scope.propertyId))throw Error("MANUAL_REDUCTION_NOT_AVAILABLE");
  const existing=await deps.prisma.reservationModification.findUnique({where:{reservationId_clientRequestId:{reservationId:scope.id,clientRequestId:input.clientRequestId}}});
  if(existing){
    if(existing.requestSource!==MANUAL_REDUCTION_SOURCE||existing.requestFingerprint!==input.expectedFingerprint||
@@ -531,7 +534,7 @@ export async function confirmManualGuestReduction(input:ReductionInput&{clientRe
      formatInTimeZone(existing.proposedCheckOut,scope.property.timezone,"yyyy-MM-dd")!==input.checkOutDate)throw Error("MANUAL_REDUCTION_PREVIEW_CHANGED");
    return {...reductionResult(existing,true),operationsState:await readManualNoRefundOperation(deps.prisma,existing.id)};
  }
- const p=await prepareGuestReduction(input,deps);
+ const p=await prepareGuestReduction(input,deps,canIssue);
  if(p.fingerprint!==input.expectedFingerprint)throw Error("MANUAL_REDUCTION_PREVIEW_CHANGED");
  const noRefund=p.policy.outcome==="NO_REFUND_DUE";
  if(noRefund!==input.acceptNoRefundReduction)throw Error("MANUAL_REDUCTION_EXPLICIT_CONSENT_REQUIRED");
@@ -539,7 +542,7 @@ export async function confirmManualGuestReduction(input:ReductionInput&{clientRe
  const result=await runIngestTransaction(deps.prisma,"MANUAL",async tx=>{
    await tx.$queryRaw`SELECT "id" FROM "Reservation" WHERE "id"=${p.r.id} FOR UPDATE`;
    const current=await tx.reservation.findUnique({where:{id:p.r.id}});
-   if(!current||current.guestToken!==input.guestToken||!current.guestTokenExpiresAt||current.guestTokenExpiresAt<=deps.now())throw Error("MANUAL_REDUCTION_NOT_AVAILABLE");
+   if(!current||current.propertyId!==p.r.propertyId||!canIssue(current.propertyId)||current.guestToken!==input.guestToken||!current.guestTokenExpiresAt||current.guestTokenExpiresAt<=deps.now())throw Error("MANUAL_REDUCTION_NOT_AVAILABLE");
    const replay=await tx.reservationModification.findUnique({where:{reservationId_clientRequestId:{reservationId:current.id,clientRequestId:input.clientRequestId}}});
    if(replay){
     if(replay.requestSource!==MANUAL_REDUCTION_SOURCE||replay.requestFingerprint!==p.fingerprint||

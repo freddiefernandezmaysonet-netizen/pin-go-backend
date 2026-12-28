@@ -99,7 +99,7 @@ import stripe from "../billing/stripe";
 import {requireOrgAdmin} from "../middleware/requireOrgAdmin";
 import {createManualPaymentRouter,manualPaymentFeatureEnabled,manualPaymentHostEligible} from "./dashboard.manual-payment.routes";
 import {canonicalManualPaymentPorts} from "../services/manual-reservation-payment.canonical";
-import {manualStripeLiveMode,runtimeManualPaymentNotice,manualPaymentManagementEnabled} from "../services/manual-reservation-payment.runtime";
+import {manualStripeLiveMode,runtimeManualPaymentNotice,manualPaymentManagementEnabled,manualPaymentIssuanceEnabledForProperty} from "../services/manual-reservation-payment.runtime";
 
 export const dashboardPropertiesRouter = Router();
 
@@ -108,7 +108,7 @@ export const dashboardPropertiesRouter = Router();
 if(manualPaymentManagementEnabled()){
   dashboardPropertiesRouter.use(createManualPaymentRouter({
     prisma,ports:canonicalManualPaymentPorts,stripe,auth:requireAuth,admin:requireOrgAdmin,
-    enabled:manualPaymentFeatureEnabled,managementEnabled:manualPaymentManagementEnabled,live:manualStripeLiveMode(),
+    enabled:manualPaymentFeatureEnabled,enabledForProperty:manualPaymentIssuanceEnabledForProperty,managementEnabled:manualPaymentManagementEnabled,live:manualStripeLiveMode(),
     appOrigin:"https://app.pin-ngo.com/",now:()=>new Date(),
     calculate:calculateDirectBookingPricing,policy:buildCancellationPolicySnapshot,
     sendNotice:runtimeManualPaymentNotice(),
@@ -538,7 +538,7 @@ dashboardPropertiesRouter.get(
 
       let manualStripePaymentEnabled=false,manualStripePaymentManagementEnabled=false;
       if(property.status==="ACTIVE"&&manualPaymentHostEligible(user.role)){
-        if(manualPaymentFeatureEnabled()){
+        if(manualPaymentIssuanceEnabledForProperty(property.id)){
           const org=await prisma.organization.findUnique({where:{id:orgId},select:{stripeConnectAccountId:true,stripeConnectChargesEnabled:true}});
           manualStripePaymentEnabled=!!org?.stripeConnectAccountId&&org.stripeConnectChargesEnabled;
         }

@@ -6,7 +6,7 @@ import {
 } from "@prisma/client";
 import { Router } from "express";
 import {isManualStripeLinkReservation} from "../services/manual-reservation-payment-origin";
-import {manualPaymentHostEligible,manualPaymentFeatureEnabled} from "./dashboard.manual-payment.routes";
+import {manualPaymentHostEligible} from "./dashboard.manual-payment.routes";
 import {getManualStripeCancellationStatus} from "../services/manual-reservation-payment-refund";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { requireAuth } from "../middleware/requireAuth";
@@ -21,7 +21,7 @@ import {
 import { GuestContactRecoveryError, recoverChannexGuestContactByHost } from "../services/ota-guest-contact-host-recovery.service";
 
 import stripe from "../billing/stripe";
-import {manualStripeLiveMode,manualPaymentManagementEnabled} from "../services/manual-reservation-payment.runtime";
+import {manualStripeLiveMode,manualPaymentManagementEnabled,manualPaymentIssuanceEnabledForProperty} from "../services/manual-reservation-payment.runtime";
 import {createDashboardManualReductionRouter} from "./dashboard.manual-reduction.routes";
 const prisma = new PrismaClient();
 export const dashboardReservationsRouter = Router();
@@ -415,7 +415,7 @@ dashboardReservationsRouter.get(
     const manualStripeCancellation=manualStripePayment?await getManualStripeCancellationStatus(prisma,reservation.id,orgId):null;
     return res.json({
       id: reservation.id,
-      ...(manualStripePayment?{manualStripePayment:true,manualStripePaymentLinksEnabled:manualPaymentFeatureEnabled()&&manualPaymentHostEligible(user.role),manualStripePaymentManagementEnabled:manualPaymentManagementEnabled()&&manualPaymentHostEligible(user.role),manualStripeCancellation:manualStripeCancellation?{
+      ...(manualStripePayment?{manualStripePayment:true,manualStripePaymentLinksEnabled:manualPaymentIssuanceEnabledForProperty(reservation.property.id)&&manualPaymentHostEligible(user.role),manualStripePaymentManagementEnabled:manualPaymentManagementEnabled()&&manualPaymentHostEligible(user.role),manualStripeCancellation:manualStripeCancellation?{
         disposition:manualStripeCancellation.disposition,refundState:manualStripeCancellation.refundState,
         amountDueCents:manualStripeCancellation.amountDueCents,confirmedRefundCents:manualStripeCancellation.confirmedRefundCents,pendingRefundCents:manualStripeCancellation.pendingRefundCents,disputedRefundCents:manualStripeCancellation.disputedRefundCents,operationsState:manualStripeCancellation.operationsState}:null}:{}),
       reservationNumber: reservation.reservationNumber,

@@ -120,6 +120,9 @@ test("actual HTTP endpoints authorize tenant and price, hold inventory then retu
    checkInTime:"16:00",checkOutTime:"11:00",baseNightlyRate:100,cleaningFee:30,pinAIEnabled:false,distributionEnabled:false}});
  const pricing=await calculateDirectBookingPricing({propertyId:prop.id,checkIn:new Date("2027-02-14T00:00:00Z"),checkOut:new Date("2027-02-18T00:00:00Z")});
  const cents=Math.round(Number(pricing.totalAmount)*100);
+ const excluded=await prisma.property.create({data:{name:"Excluded same organization",organizationId:org.id,
+  timezone:"America/Puerto_Rico",status:"ACTIVE",checkInTime:"16:00",checkOutTime:"11:00",
+  baseNightlyRate:100,cleaningFee:30,pinAIEnabled:false,distributionEnabled:false}});
  assert.ok(cents>0);
  const sessions=new Map<string,Stripe.Checkout.Session>();let creates=0;let disclosed="";
  const stripe:StripePort={checkout:{sessions:{
@@ -136,9 +139,9 @@ test("actual HTTP endpoints authorize tenant and price, hold inventory then retu
   async retrieve(id,_p,o){assert.equal(o.stripeAccount,"acct_httpfixture");return sessions.get(id)!;},
   async expire(id,_p,o){assert.equal(o.stripeAccount,"acct_httpfixture");const s=sessions.get(id)!;s.status="expired";return s;}
  }},paymentIntents:{async retrieve(){throw Error("NO_PAYMENT_IN_THIS_TEST");}}};
- let enabled=false,management=false,noticeSends=0;
+ let enabled=false,management=false,scope=prop.id,noticeSends=0;
  const app=express();app.use(express.json());
- app.use(createManualPaymentRouter({prisma,ports:canonicalManualPaymentPorts,stripe,live:false,enabled:()=>enabled,managementEnabled:()=>management,now:()=>new Date(),appOrigin:"https://app.pin-ngo.com/",
+ app.use(createManualPaymentRouter({prisma,ports:canonicalManualPaymentPorts,stripe,live:false,enabled:()=>enabled,enabledForProperty:id=>id===scope,managementEnabled:()=>management,now:()=>new Date(),appOrigin:"https://app.pin-ngo.com/",
   calculate:calculateDirectBookingPricing,policy:buildCancellationPolicySnapshot,
   sendNotice:async(msg,key)=>{noticeSends++;assert.equal(msg.to,"guest@example.invalid");assert.match(msg.text,/confirmará únicamente cuando Stripe confirme/);assert.ok(key.startsWith("pingo-manual-pay-notice-v1:"));assert.match(msg.text,/https:\/\/checkout.stripe.com/);assert.doesNotMatch(msg.text,/https:\/\/[^\s]*recover/i);return "mock-resend-receipt";},
   auth:(req,_res,next)=>{(req as any).user={orgId:req.header("x-fixture-org")??org.id,role:req.header("x-fixture-role")??"ORG_ADMIN"};next();},
@@ -155,6 +158,13 @@ test("actual HTTP endpoints authorize tenant and price, hold inventory then retu
   checkIn:"2027-02-14",checkOut:"2027-02-18"};
  try {
   assert.equal((await call("POST",path,input)).status,404);enabled=true;
+  const outside=path.replace(prop.id,excluded.id);
+  assert.equal((await call("POST",outside,input)).status,404);
+  assert.equal((await call("POST",outside+"/date-increase",{})).status,404);
+  assert.equal(await prisma.propertyBlockedDate.count({where:{propertyId:excluded.id}}),0);
+  assert.equal(await prisma.reservation.count({where:{propertyId:excluded.id}}),0);
+  assert.equal(await prisma.$queryRawUnsafe('SELECT count(*)::int AS n FROM "ManualReservationPaymentRequest" WHERE "propertyId"=$1',excluded.id).then((x:any)=>x[0].n),0);
+  assert.equal(creates,0);
   assert.equal((await call("POST",path,input,{"x-fixture-org":"other"})).status,404);
   assert.equal((await call("POST",path,input,{"x-fixture-role":"MEMBER"})).status,404);
   assert.equal((await call("POST",path,{...input,expectedAmountCents:cents+1})).data.error,"PRICE_CHANGED");
@@ -174,6 +184,15 @@ test("actual HTTP endpoints authorize tenant and price, hold inventory then retu
   const replay=await call("POST",ep,{});assert.equal(replay.status,200);assert.equal(noticeSends,1);
   const bad=await call("POST",path,{...input,guestName:"Different"});assert.equal(bad.data.error,"IDEMPOTENCY_CONFLICT");
   const cancel=path+"/"+a.data.request.id+"/cancel";
+  // Scope removal, while the global switch remains enabled, must not disclose
+  // a new link or email it; the earlier request remains manageable.
+  scope=excluded.id;
+  assert.equal((await call("GET",path)).data.items[0].canEmail,false);
+  assert.equal((await call("POST",ep,{})).status,404);
+  assert.equal((await call("POST",path+"/"+a.data.request.id+"/link",{})).status,404);
+  assert.equal((await call("POST",path,{...input,clientRequestId:"excluded-no-new"})).status,404);
+  assert.equal(creates,1);assert.equal(noticeSends,1);
+  scope=prop.id;
   // Drain mode: no new request or provider link issuance. The existing unpaid
   // link remains visible and cancellable to exactly the authorized admin.
   enabled=false;management=true;
@@ -318,7 +337,25 @@ test("periodic recovery picks committed, never-claimed paid bookings only; concu
  assert.equal((await processPendingManualPaidActivations(prisma,mock)).attempted,0);
 });
 
-import {manualPaymentIssuanceEnabled,manualPaymentManagementEnabled} from "../src/services/manual-reservation-payment.runtime";
+import {manualPaymentIssuanceEnabled,manualPaymentManagementEnabled,manualPaymentIssuanceEnabledForProperty} from "../src/services/manual-reservation-payment.runtime";
+test("manual Stripe pilot scope is explicit and fails closed; recovery remains independent",()=>{
+ const one="fixtureproperty001",two="fixtureproperty002";
+ for(const scope of [undefined,"","all","property 1",one+","+two," "+one,one+" ", "ALL "]) {
+  const env={MANUAL_STRIPE_PAYMENT_ENABLED:"true",MANUAL_STRIPE_PAYMENT_SCOPE:scope};
+  assert.equal(manualPaymentIssuanceEnabledForProperty(one,env),false);
+  assert.equal(manualPaymentIssuanceEnabledForProperty(two,env),false);
+ }
+ const env={MANUAL_STRIPE_PAYMENT_ENABLED:"true",MANUAL_STRIPE_PAYMENT_SCOPE:one};
+ assert.equal(manualPaymentIssuanceEnabled(env),true);
+ assert.equal(manualPaymentIssuanceEnabledForProperty(one,env),true);
+ assert.equal(manualPaymentIssuanceEnabledForProperty(two,env),false);
+ assert.equal(manualPaymentIssuanceEnabledForProperty(undefined,env),false);
+ assert.equal(manualPaymentIssuanceEnabledForProperty(one,{...env,MANUAL_STRIPE_PAYMENT_ENABLED:"false"}),false);
+ assert.equal(manualPaymentIssuanceEnabledForProperty(two,{...env,MANUAL_STRIPE_PAYMENT_SCOPE:"ALL"}),true);
+ const drain={MANUAL_STRIPE_PAYMENT_ENABLED:"false",MANUAL_STRIPE_PAYMENT_SCOPE:one,MANUAL_STRIPE_PAYMENT_RECOVERY_ENABLED:"true"};
+ assert.equal(manualPaymentManagementEnabled(drain),true);
+ assert.equal(manualPaymentIssuanceEnabledForProperty(one,drain),false);
+});
 import stripeSdk from "../src/billing/stripe";
 import {registerStripeWebhook} from "../src/webhooks/stripe.webhook";
 test("mounted Stripe webhook verifies real signatures and ledger, then authoritative paid evidence activates once without substituting payer for guest",async()=>{
@@ -1098,7 +1135,7 @@ test("host entry point creates exactly one additional link and keeps original da
    async retrieve(){return session!;}
  }},paymentIntents:{async retrieve(){throw Error("NO_EXTERNAL_PAYMENT");}}};
  const app=express();app.use(express.json());
- app.use(createManualPaymentRouter({prisma,ports:canonicalManualPaymentPorts,stripe,live:false,enabled:()=>enabled,now:()=>new Date(),appOrigin:"https://app.pin-ngo.com/",
+ app.use(createManualPaymentRouter({prisma,ports:canonicalManualPaymentPorts,stripe,live:false,enabled:()=>enabled,enabledForProperty:id=>id===prop.id,now:()=>new Date(),appOrigin:"https://app.pin-ngo.com/",
   calculate:(async()=>({totalAmount:538,nights:5,currency:"usd",nightlySubtotal:500,cleaningFee:30,taxesTotal:8})) as any,
   policy:buildCancellationPolicySnapshot,auth:(r,_s,next)=>{(r as any).user={id:"fixture-admin",orgId:r.header("x-fixture-org")??request.organizationId,role:r.header("x-fixture-role")??"ORG_ADMIN"};next();},admin:(_r,_s,next)=>next()}));
  const server=app.listen(0,"127.0.0.1");await new Promise<void>(resolve=>server.once("listening",resolve));
@@ -1120,7 +1157,7 @@ test("host entry point creates exactly one additional link and keeps original da
   assert.equal(first.data.request.targetReservationId,b.id);assert.equal(first.data.request.kind,"DATE_CHANGE");
   assert.equal(first.data.request.amountCents,10000);assert.equal(first.data.request.state,"AWAITING_PAYMENT");
   const replay=await call("POST",path+"/date-increase",input);assert.equal(replay.status,200);assert.equal(replay.data.sessionId,first.data.sessionId);assert.equal(creates,1);
-  assert.equal((await call("POST",path.replace(prop.id,other.id)+"/date-increase",input)).status,409);
+  assert.equal((await call("POST",path.replace(prop.id,other.id)+"/date-increase",input)).status,404);
   assert.equal((await call("POST",path+"/date-increase",{...input,clientRequestId:"date-increase-http-duplicate"})).status,409);
   const list=await call("GET",path+"?targetReservationId="+b.id);assert.equal(list.status,200);assert.equal(list.data.items.length,1);assert.equal(list.data.items[0].id,first.data.request.id);
   const original=await prisma.reservation.findUniqueOrThrow({where:{id:b.id}});
@@ -1340,13 +1377,13 @@ test("withdraw or decline pending review preserves original dates and money, no 
 });
 
 test("mounted guest review + authenticated host approval + signed Connect refund events preserve scope and single refund",async()=>{
- const f=await pendingReductionFixture(70);let calls=0,issuance=true;
+ const f=await pendingReductionFixture(70);let calls=0,issuance=true,scope=true;
  const app=express(),secret="whsec_manual_reduction_70";
  const oldSecret=process.env.STRIPE_WEBHOOK_SECRET;process.env.STRIPE_WEBHOOK_SECRET=secret;
  const oldRetrieve=stripeSdk.refunds.retrieve;
  stripeSdk.refunds.retrieve=(async(id:string,p:Stripe.RefundRetrieveParams,o:Stripe.RequestOptions)=>{calls++;return f.stripe.refunds.retrieve(id,p,o);}) as typeof oldRetrieve;
  registerStripeWebhook(app);
- app.use(express.json(),createPublicManualReductionRouter(f.deps,()=>issuance,()=>true));
+ app.use(express.json(),createPublicManualReductionRouter(f.deps,()=>issuance,()=>true,id=>scope&&id===f.prop.id));
  app.use(createDashboardManualReductionRouter({prisma,stripe:f.stripe,enabled:()=>true,now:()=>f.approval.now,live:()=>false,reconcile:async()=>{},
    auth:(r,_s,next)=>{(r as any).user={id:"fixture-admin",orgId:r.header("x-org")??f.request.organizationId,role:r.header("x-role")??"ORG_ADMIN"};next();}}));
  const server=app.listen(0,"127.0.0.1");await new Promise<void>(resolve=>server.once("listening",resolve));const port=(server.address() as {port:number}).port;
@@ -1359,7 +1396,15 @@ test("mounted guest review + authenticated host approval + signed Connect refund
  try{
   assert.equal((await post("GET","/manage/not_the_guest/manual-reduction")).status,404);
   const initial=await post("GET",gp);assert.equal(initial.body.status,"HOST_APPROVAL_REQUIRED");
-  issuance=false;
+  scope=false;
+  // Existing review remains manageable outside the pilot; new previews and
+  // confirmation are denied with the authoritative guest-token property.
+  assert.equal((await post("GET",gp)).body.status,"HOST_APPROVAL_REQUIRED");
+  assert.equal((await post("POST",gp+"/preview",{checkInDate:f.input.checkInDate,checkOutDate:f.input.checkOutDate})).status,404);
+  assert.equal((await post("POST",gp+"/confirm",{checkInDate:f.input.checkInDate,checkOutDate:f.input.checkOutDate,
+    expectedFingerprint:f.q.fingerprint,clientRequestId:"outside-pilot-70",acceptNoRefundReduction:false})).status,404);
+  assert.equal(await prisma.reservationModification.count({where:{reservationId:f.b.id}}),1);
+  scope=true;issuance=false;
   const paused=await post("GET",gp);assert.equal(paused.status,200);assert.equal(paused.body.status,"HOST_APPROVAL_REQUIRED");assert.equal(paused.body.available,false);
   assert.equal((await post("POST",gp+"/preview",{checkInDate:f.input.checkInDate,checkOutDate:f.input.checkOutDate})).status,404);
   assert.equal((await post("POST",gp+"/confirm",{})).status,404);
