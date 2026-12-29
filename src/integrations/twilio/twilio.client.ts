@@ -1,6 +1,7 @@
 import { deliveryAccountBindingEnabled } from "../../services/message-delivery-account-binding.service";
 // src/integrations/twilio/twilio.client.ts
 import Twilio from "twilio";
+import { configuredCanaryScope, type CanaryReceiptScope } from "../../services/guest-journey-canary-receipt-scope";
 
 function cleanEnv(v?: string) {
   return (v ?? "")
@@ -10,9 +11,10 @@ function cleanEnv(v?: string) {
 }
 
 export function resolveTwilioStatusCallback(
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env, scope?: CanaryReceiptScope, to?: string
 ): string | null {
-  if (env.MESSAGE_DELIVERY_WEBHOOKS_ENABLED !== "1") {
+  const scoped = configuredCanaryScope(env, "sms", scope, to);
+  if (env.MESSAGE_DELIVERY_WEBHOOKS_ENABLED !== "1" && !scoped) {
     return null;
   }
 
@@ -39,7 +41,7 @@ export function resolveTwilioStatusCallback(
 
     return (
       url.toString().replace(/\/+$/, "") +
-      "/webhooks/delivery/twilio"
+      "/webhooks/delivery/twilio" + (scoped ? `/canary/${scope!.messageLogId}` : "")
     );
   } catch {
     return null;
@@ -82,7 +84,7 @@ function getTwilioEnv() {
   return { ACCOUNT_SID, API_KEY, API_SECRET, FROM };
 }
 
-export async function sendSms(to: string, body: string) {
+export async function sendSms(to: string, body: string, scope?: CanaryReceiptScope) {
   const { ACCOUNT_SID, API_KEY, API_SECRET, FROM } = getTwilioEnv();
   const bindAccount = deliveryAccountBindingEnabled();
   if (bindAccount && !/^AC[a-f0-9]{32}$/i.test(ACCOUNT_SID)) throw Error("DELIVERY_ACCOUNT_SID_INVALID");
@@ -92,7 +94,7 @@ export async function sendSms(to: string, body: string) {
   });
 
   const statusCallback =
-    resolveTwilioStatusCallback();
+    resolveTwilioStatusCallback(process.env, scope, to);
 
   const msg = await client.messages.create({
     from: FROM,
