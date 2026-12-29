@@ -56,6 +56,7 @@ function fixture(rows, options = {}) {
     messageLog: { create: async ({ data }) => { messages.push(data); return data; } },
   };
   const service = load(serviceSource, {
+    "./guest-arrival-window.js": { GUEST_ARRIVAL_LEAD_MS: 86400000 },
     "./precheckin-direct-booking-link.service.js": { resolvePrecheckinDirectBookingUrl },
     "./property-arrival-location.js": { formatPropertyArrivalLocation: () => null },
     "./guest-registration-channel.policy": { isChannexGuestRegistrationExempt: r => r.externalProvider === "CHANNEX" && Boolean(r.externalId) },
@@ -68,7 +69,7 @@ function fixture(rows, options = {}) {
     "./organization-guest-email.service": {}, "../lib/mailer": {},
   });
   const run = load(workerFunction + "\nexports.run = processPreCheckinMessages;", {}, {
-    prisma: db, PaymentState: { PAID: "PAID" }, ReservationStatus: { ACTIVE: "ACTIVE" },
+    GUEST_ARRIVAL_LEAD_MS: 86400000, prisma: db, PaymentState: { PAID: "PAID" }, ReservationStatus: { ACTIVE: "ACTIVE" },
     sendPreCheckinEmail: service.sendPreCheckinEmail, sendPreCheckinSms: service.sendPreCheckinSms,
     isGuestOperationalSmsEligible, log() {}, errLog() {},
   }).run;
@@ -107,7 +108,7 @@ test("pending guests without consent in the first batch cannot starve a later co
 });
 for (const [label, overrides, now] of [
   ["without consent", { externalRaw: null }, noon],
-  ["before four-hour window", {}, new Date("2026-10-08T15:59Z")],
+  ["before 24-hour window", {}, new Date("2026-10-07T19:59:59.999Z")],
   ["at checkout", {}, new Date("2026-10-10T15:00Z")],
   ["cancelled", { status: "CANCELLED" }, noon],
   ["cancellation persisted", { cancelledAt: noon }, noon],
@@ -122,4 +123,48 @@ test("OTA routing and external delivery blocks prevent Twilio fallback", async (
     const f = fixture([reservation("r", { externalProvider: "CHANNEX", externalId: "synthetic-booking" })], options);
     await f.run(noon); assert.equal(f.sms.length, 0); assert.equal(f.emails.length, 0);
   }
+});
+
+test("pre-check-in is due exactly 24 hours early without claiming arrival is today", async () => {
+  const f = fixture([reservation()]);
+  await f.run(new Date("2026-10-07T20:00Z"));
+  assert.equal(f.sms.length, 1);
+  assert.doesNotMatch(f.sms[0].body, /hoy|today/i);
+  await f.run(noon);
+  assert.equal(f.sms.length, 1);
+});
+
+test("worker selects guest codes at 24h and only advances scheduled arrivals at 2h", async () => {
+  const select = worker.slice(worker.indexOf("async function fetchDueCheckins("), worker.indexOf("async function fetchDueCheckouts("));
+  const advance = worker.slice(worker.indexOf("async function advanceScheduledArrivals("), worker.indexOf("async function processCheckins("));
+  const updates = [];
+  const prisma = {
+    reservation: { findMany: async args => args },
+    accessGrant: { findMany: async ({ where }) => {
+      const checkIn = new Date(+noon + 7200000);
+      const checkOut = new Date(+noon + 172800000);
+      assert.equal(+where.reservation.is.checkIn.lte, +checkIn);
+      const valid = { id: "g", startsAt: checkIn, endsAt: checkOut, reservation: { id: "r", checkIn, checkOut } };
+      return [valid, { ...valid, id: "stale", startsAt: noon }];
+    } },
+    $transaction: fn => fn({}),
+  };
+  const api = load(select + advance + "\nexports.select = fetchDueCheckins; exports.advance = advanceScheduledArrivals;", {}, {
+    prisma, BATCH_SIZE: 50, GUEST_ACCESS_ADMISSION_E14_CONFIG: { enabled: false },
+    GUEST_ARRIVAL_LEAD_MS: 86400000, GUEST_READY_LEAD_MS: 7200000,
+    AccessGrantType: { GUEST: "GUEST" }, AccessStatus: { PENDING: "PENDING", ACTIVE: "ACTIVE" },
+    AccessMethod: { PASSCODE_TIMEBOUND: "PASSCODE_TIMEBOUND" },
+    GuestJourneyState: { ACCESS_SCHEDULED: "ACCESS_SCHEDULED" },
+    GuestAccessReleaseStatus: { RELEASED: "RELEASED" },
+    PaymentState: { PAID: "PAID" }, ReservationStatus: { ACTIVE: "ACTIVE" },
+    markGuestJourneyReadyForArrival: async (_tx, id, grant) => updates.push([id, grant]),
+  });
+  const query = await api.select(noon);
+  assert.equal(+query.where.checkIn.lte, +noon + 86400000);
+  assert.equal(+query.where.accessGrants.some.startsAt.lte, +noon + 86400000);
+  assert.equal(+query.include.accessGrants.where.startsAt.lte, +noon + 86400000);
+  assert.equal(query.where.paymentState, "PAID");
+  assert.equal(query.where.cancelledAt, null);
+  await api.advance(noon);
+  assert.deepEqual(updates, [["r", "g"]]);
 });

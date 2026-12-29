@@ -1,3 +1,4 @@
+import { GUEST_ARRIVAL_LEAD_MS } from "../services/guest-arrival-window.js";
 import type { PrismaClient } from "@prisma/client";
 import { isOtaGuestExternalDeliveryBlocked } from "../services/ota-guest-external-messaging.policy.js";
 import { deliverOtaOperationalCommunication } from "./ota-operational-guest.service.js";
@@ -30,7 +31,7 @@ export async function processOtaOperationalCommunications(
     return { candidates: 0, accepted: 0, blocked: 0 };
   }
 
-  const fourHours = new Date(now.getTime() + 4 * 3600000);
+  const arrivalThrough = new Date(now.getTime() + GUEST_ARRIVAL_LEAD_MS);
   const pastHour = new Date(now.getTime() - 3600000);
   let cursor: string | undefined;
   let candidates = 0, accepted = 0, blocked = 0;
@@ -43,10 +44,10 @@ export async function processOtaOperationalCommunications(
         source: { in: [...OTA_SOURCE_SPELLINGS], mode: "insensitive" },
         status: "ACTIVE", paymentState: "PAID", cancelledAt: null,
         OR: [
-          { checkIn: { gt: now, lte: fourHours } },
+          { checkIn: { gt: now, lte: arrivalThrough } },
           {
             guestAccessReleaseStatus: "RELEASED",
-            checkIn: { lte: fourHours }, checkOut: { gt: now },
+            checkIn: { lte: arrivalThrough }, checkOut: { gt: now },
           },
           { checkOut: { gte: pastHour, lte: now } },
         ],
@@ -71,9 +72,9 @@ export async function processOtaOperationalCommunications(
     for (let index = 0; index < eligible.length; index += CONCURRENCY) {
       await Promise.all(eligible.slice(index, index + CONCURRENCY).map(async r => {
         const types: Array<"PRECHECKIN" | "GUEST_ACCESS_PASSCODE" | "GUEST_APP_ACTIVATION" | "CHECKOUT"> = [];
-        if (r.checkIn > now && r.checkIn <= fourHours) types.push("PRECHECKIN");
+        if (r.checkIn > now && r.checkIn <= arrivalThrough) types.push("PRECHECKIN");
         if (r.guestAccessReleaseStatus === "RELEASED" && r.checkOut > now &&
-            r.checkIn <= fourHours) types.push("GUEST_ACCESS_PASSCODE", "GUEST_APP_ACTIVATION");
+            r.checkIn <= arrivalThrough) types.push("GUEST_ACCESS_PASSCODE", "GUEST_APP_ACTIVATION");
         if (r.checkOut >= pastHour && r.checkOut <= now) types.push("CHECKOUT");
 
         let accessAccepted = false;

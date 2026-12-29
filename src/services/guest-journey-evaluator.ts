@@ -1,3 +1,4 @@
+import { GUEST_READY_LEAD_MS } from "./guest-arrival-window.js";
 import { isChannexGuestRegistrationExempt } from "./guest-registration-channel.policy";
 import { createHash } from "node:crypto";
 
@@ -47,7 +48,7 @@ import type {
  */
 
 const ARRIVAL_WINDOW_MS =
-  2 * 60 * 60 * 1000;
+  GUEST_READY_LEAD_MS;
 
 const ACTIVE_INTENT_STATUSES = new Set([
   "PENDING",

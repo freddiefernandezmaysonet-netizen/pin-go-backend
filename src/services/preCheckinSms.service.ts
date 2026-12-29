@@ -1,3 +1,4 @@
+import { GUEST_ARRIVAL_LEAD_MS } from "./guest-arrival-window.js";
 import { resolvePrecheckinDirectBookingUrl } from "./precheckin-direct-booking-link.service.js";
 import { formatPropertyArrivalLocation } from "./property-arrival-location.js";
 import { isChannexGuestRegistrationExempt } from "./guest-registration-channel.policy";
@@ -182,7 +183,7 @@ export function buildPreCheckinMessage(input: {
   const propertyName =
     toGsmSafeText(input.propertyName, 32) ||
     (isSpanish ? "la propiedad" : "the property");
-  const checkInTime = toGsmSafeText(input.checkInTime, 16);
+  const checkInTime = toGsmSafeText(input.checkInTime, 40);
   const location = input.mapsLink
     ? String(input.mapsLink).trim()
     : toGsmSafeText(input.address, 80);
@@ -194,8 +195,8 @@ export function buildPreCheckinMessage(input: {
     input.arrivalStarted
       ? (isSpanish ? `Pin&Go: Informacion de llegada a ${propertyName}.` : `Pin&Go: Arrival details for ${propertyName}.`)
       : isSpanish
-      ? `Pin&Go: Check-in hoy ${checkInTime} en ${propertyName}.`
-      : `Pin&Go: Check-in today ${checkInTime} at ${propertyName}.`,
+      ? `Pin&Go: Check-in ${checkInTime} en ${propertyName}.`
+      : `Pin&Go: Check-in ${checkInTime} at ${propertyName}.`,
   ];
 
   if (input.arrivalLocation) parts.push(input.arrivalLocation);
@@ -445,7 +446,7 @@ export async function sendPreCheckinSms(
     if (!r || !r.guestPhone) {
       return { ok: false, skipped: true, error: "Missing guestPhone" };
     }
-    if (r.status !== "ACTIVE" || r.cancelledAt || r.paymentState !== "PAID" || now >= r.checkOut || r.checkIn.getTime() - now.getTime() > 4 * 3600000) {
+    if (r.status !== "ACTIVE" || r.cancelledAt || r.paymentState !== "PAID" || now >= r.checkOut || r.checkIn.getTime() - now.getTime() > GUEST_ARRIVAL_LEAD_MS) {
       return { ok: true, skipped: true, reason: "PRECHECKIN_SMS_NOT_DUE" };
     }
     if (!isGuestOperationalSmsEligible(r)) {
@@ -481,6 +482,7 @@ export async function sendPreCheckinSms(
       getGuestIntlLocale(language),
       {
         timeZone: r.property?.timezone ?? "UTC",
+        day: "numeric", month: "short",
         hour: "2-digit",
         minute: "2-digit",
         hour12: true,

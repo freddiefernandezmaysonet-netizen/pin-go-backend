@@ -40,6 +40,7 @@ type GuestPasscodeSmsArgs = {
   guestName?: string | null;
   guestPhone?: string | null;
   code?: string | null;
+  validFrom?: Date;
   validUntil: Date;
 };
 
@@ -149,6 +150,7 @@ export function buildGuestPasscodeSmsBody(params: {
   guestName?: string | null;
   arrivalLocation?: string | null;
   code: string;
+  validFrom?: Date;
   validUntil: Date;
   timezone?: string;
   language: GuestLanguage;
@@ -165,6 +167,13 @@ export function buildGuestPasscodeSmsBody(params: {
   );
 
   const location = params.arrivalLocation ? ` ${params.arrivalLocation}.` : "";
+
+  if (params.validFrom) {
+    const start = toGsmSafeText(fmtWithTimezone(params.validFrom, params.timezone, params.language), 32);
+    return isSpanish
+      ? `Pin&Go.${location} Codigo: ${code}. Valido desde ${start} hasta ${validUntil}. En el teclado, marca el codigo y pulsa desbloqueo (# o *).`
+      : `Pin&Go.${location} Code: ${code}. Valid from ${start} until ${validUntil}. Enter the code on the keypad and press unlock (# or *).`;
+  }
 
   if (isSpanish) {
     return `Pin&Go acceso.${location} Codigo: ${code}. En keypad, ingresa el codigo y presiona desbloqueo (#, * o similar). Valido hasta ${validUntil}.`;
@@ -373,6 +382,7 @@ export async function sendGuestPasscodeSms(
     ...(guestName !== undefined ? { guestName } : {}),
     arrivalLocation: formatPropertyArrivalLocation(reservation?.property ?? {}, language),
     code: String(code),
+    ...(args.validFrom ? { validFrom: args.validFrom } : {}),
     validUntil,
     ...(reservation?.property?.timezone
       ? { timezone: reservation.property.timezone }
