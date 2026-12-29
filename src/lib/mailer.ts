@@ -1,4 +1,4 @@
-import { CANARY_EMAIL_TAG, isCanaryMessageId } from "../services/guest-journey-canary-receipt-scope";
+import { CANARY_EMAIL_TAG, isCanaryMessageId } from "../services/guest-journey-canary-receipt-scope.js";
 import { Resend } from "resend";
 import { guestPinAIInformationEnabled } from "../pin-ai/guest-information-availability.js";
 import { getEmailSender } from "./email-senders.js";
