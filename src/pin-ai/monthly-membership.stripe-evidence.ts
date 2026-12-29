@@ -18,7 +18,7 @@ export function resolveMonthlyEvidence(scope:MonthlyScope,sub:MonthlyStripeSubsc
  validateMonthlySubscription(scope,sub,live);
  if(!Number.isFinite(+now))throw Error("INVALID_PIN_AI_MONTHLY_TIME");
  const common={stripeSubscriptionId:sub.id,cancelAtPeriodEnd:sub.cancel_at_period_end,stripeChargeId:scope.stripeChargeId??null,stripePaymentIntentId:scope.stripePaymentIntentId??null};
- if(["canceled","incomplete_expired","unpaid"].includes(sub.status))return {...common,state:sub.status==="canceled"?"CANCELED" as const:"INACTIVE" as const,paidFrom:scope.paidFrom,paidThrough:scope.paidThrough,stripeInvoiceId:scope.stripeInvoiceId};
+ if(["canceled","incomplete_expired","unpaid"].includes(sub.status))return {...common,state:["canceled","incomplete_expired"].includes(sub.status)?"CANCELED" as const:"INACTIVE" as const,paidFrom:scope.paidFrom,paidThrough:scope.paidThrough,stripeInvoiceId:scope.stripeInvoiceId};
  if(invoice){
   if(invoice.livemode!==live||id(invoice.customer)!==scope.stripeCustomerId||id(invoice.subscription)!==sub.id||invoice.id!==id(sub.latest_invoice)||invoice.currency!=="usd")throw Error("PIN_AI_MONTHLY_INVOICE_SCOPE_MISMATCH");
   if(invoice.paid&&invoice.status==="paid"){

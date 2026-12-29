@@ -59,6 +59,7 @@ jobs:
         run: >-
           node --import tsx --test
           src/routes/public.signup.pricing.test.ts
+          src/routes/dashboard.pin-ai-activation.routes.test.ts
           src/pin-ai/monthly-membership-flow.test.ts
           src/pin-ai/monthly-membership.policy.test.ts
           src/pin-ai/monthly-membership.stripe-evidence.test.ts

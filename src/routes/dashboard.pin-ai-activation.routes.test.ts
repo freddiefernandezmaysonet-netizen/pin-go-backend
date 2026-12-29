@@ -11,8 +11,9 @@ async function harness(t: test.TestContext, role = "ORG_ADMIN", actorOrg = "org-
   t.after(() => { if (old === undefined) delete process.env.CI; else process.env.CI = old; });
   const organization = { id: "org-a", name: "Synthetic", pinAIEnabled: true, pinAIRevision: 1, stripeConnectAccountId: "acct_host" };
   const property = { id: "property-a", name: "Synthetic", organizationId: "org-a", status: "ACTIVE", pinAIEnabled: false, pinAIRevision: 0, pinAIFeeExempt: false, organization, pinAITermsVersion: null, pinAITermsAcceptedAt: null, pinAITermsAcceptedBy: null };
-  const events: unknown[] = [];
+  const events: unknown[] = []; let monthlyOpen=false;
   const tx = {
+    pinAIMonthlyMembership:{findFirst:async({where}:any)=>monthlyOpen&&where.organizationId==="org-a"&&(!where.propertyId||where.propertyId==="property-a")?{id:"active"}:null},
     dashboardUser: { findFirst: async ({ where }: any) => active && where.id === "host-a" && where.organizationId === actorOrg && where.role.in.includes(role) ? { id: "host-a" } : null },
     property: {
       findFirst: async ({ where }: any) => where.id === property.id && where.organizationId === property.organizationId ? structuredClone(property) : null,
@@ -41,7 +42,7 @@ async function harness(t: test.TestContext, role = "ORG_ADMIN", actorOrg = "org-
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const request = (path: string, body?: unknown) => fetch(url + path, body === undefined ? {} :
     { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { request, property, organization, events,
+  return { request, property, organization, events,setMonthlyOpen:(v:boolean)=>{monthlyOpen=v;},
     setCompatibility: (value: boolean) => { compatible = value; },
     setUnavailable: () => { unavailable = true; },
     setAfterCheck: (fn: () => void) => { afterCheck = fn; },
@@ -257,3 +258,10 @@ test("global availability cannot initialize when Connect verification fails or c
   const response = await h.request(path, { enabled: true, expectedRevision: 0, organizationRevision: 1 });
   assert.equal(response.status, 200); assert.equal(h.reads(), 0); assert.equal((await response.json()).billing.exempt, true);
  });
+
+test("organization and property cannot disable while monthly billing is open",async t=>{
+ const h=await harness(t,"PLATFORM_ADMIN");h.setMonthlyOpen(true);
+ const org=await h.request("/api/internal/pin-ai/organizations/org-a",{enabled:false,expectedRevision:1});assert.equal(org.status,409);assert.equal((await org.json()).error,"PIN_AI_MONTHLY_BILLING_OPEN");
+ const prop=await h.request(path,{enabled:false,expectedRevision:0,organizationRevision:1});assert.equal(prop.status,409);assert.equal((await prop.json()).error,"PIN_AI_MONTHLY_BILLING_OPEN");assert.equal(h.events.length,0);
+ h.setMonthlyOpen(false);assert.equal((await h.request("/api/internal/pin-ai/organizations/org-a",{enabled:false,expectedRevision:1})).status,200);
+});

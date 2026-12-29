@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
 import {PrismaClient} from "@prisma/client";
-import {beginMonthlyPinAICheckout,enableIncludedHaasPinAI,reconcileMonthlyPinAISubscription} from "./monthly-membership.service.js";
+import {beginMonthlyPinAICheckout,enableIncludedHaasPinAI,reconcileMonthlyPinAISubscription,cancelMonthlyPinAI,stopMonthlyForTerminatedBase} from "./monthly-membership.service.js";
+import {archiveWithMonthlyBillingGuard} from "./monthly-membership-lifecycle.js";
+import {setPinAIOrganization,setPinAIProperty} from "../services/pin-ai-activation.service.js";
 import {createMonthlyPinAIProvider} from "./monthly-membership.stripe-provider.js";
 import {handleMonthlyPinAIStripeEvent} from "./monthly-membership.webhook.js";
 import {commercialPinAIEnabled} from "./property-activation.js";
@@ -92,4 +94,43 @@ test("native PostgreSQL: two independent paid properties keep original consent a
   if(scenario==="AB"||scenario==="BA"){assert.equal(state,"PAID");assert.equal(enabled,true);}else{assert.equal(state,"PAID_REVIEW");assert.equal(enabled,false);}
   assert.deepEqual(await db.subscription.findUniqueOrThrow({where:{organizationId:org.id}}),base);
  }}finally{await db.$disconnect();}
+});
+
+test("native PostgreSQL: active or pending add-on prevents archive and org disable, confirmed expiry unlocks both without history deletion",{skip:!enabled},async()=>{
+ const db=new PrismaClient(),stamp=randomUUID();
+ try{
+ const org=await db.organization.create({data:{name:"Synthetic guard",pinAIEnabled:true,pinAIRevision:1}});
+ const p=await db.property.create({data:{name:"Synthetic guarded",organizationId:org.id,status:"ACTIVE"}});
+ const who=await db.dashboardUser.create({data:{organizationId:org.id,email:stamp+"@example.invalid",passwordHash:"synthetic",role:"PLATFORM_ADMIN"}});
+ const actor={id:who.id,orgId:org.id},base=await db.subscription.create({data:{organizationId:org.id,status:"ACTIVE",stripeSubscriptionId:"sub_base_"+stamp,stripeCustomerId:"cus_"+stamp,entitledLocks:1}});
+ const row=await db.pinAIMonthlyMembership.create({data:{organizationId:org.id,propertyId:p.id,state:"CHECKOUT_PENDING",termsVersion:PIN_AI_MONTHLY_TERMS.version,acceptedBy:who.id,acceptedAt:new Date(),consentPropertyRevision:0,consentOrganizationRevision:1,stripeCustomerId:base.stripeCustomerId!,stripePriceId:"price_ai",stripeCheckoutSessionId:"cs_"+stamp}});
+ await assert.rejects(archiveWithMonthlyBillingGuard(db,{organizationId:org.id,propertyId:p.id}),/PIN_AI_MONTHLY_BILLING_OPEN/);
+ await assert.rejects(setPinAIOrganization(db,actor,org.id,{enabled:false,expectedRevision:1}),/PIN_AI_MONTHLY_BILLING_OPEN/);
+ await assert.rejects(setPinAIProperty(db,env,actor,p.id,{enabled:false,expectedRevision:0,organizationRevision:1}),/PIN_AI_MONTHLY_BILLING_OPEN/);
+ let closes=0;const provider:any={closeCheckout:async(scope:any,id:string)=>{assert.equal(scope.id,row.id);assert.equal(id,row.stripeCheckoutSessionId);closes++;return{kind:"expired"};},cancelAtRenewal:async()=>{throw Error("unexpected subscription mutation");}};
+ assert.equal((await cancelMonthlyPinAI(db,env,actor,p.id,provider,false)).state,"CHECKOUT_EXPIRED");
+ assert.equal(closes,1);assert.equal((await db.pinAIMonthlyMembership.findUniqueOrThrow({where:{id:row.id}})).stripeCheckoutSessionId,row.stripeCheckoutSessionId);
+ assert.equal((await setPinAIOrganization(db,actor,org.id,{enabled:false,expectedRevision:1})).enabled,false);
+ assert.equal((await archiveWithMonthlyBillingGuard(db,{organizationId:org.id,propertyId:p.id})).status,"ARCHIVED");
+ assert.equal(await db.pinAIMonthlyMembership.count({where:{id:row.id}}),1);
+ }finally{await db.$disconnect();}
+});
+test("native PostgreSQL: exact terminal base stops future add-on billing; past due and mismatched base do not",{skip:!enabled},async()=>{
+ const db=new PrismaClient(),stamp=randomUUID();
+ try{
+ const org=await db.organization.create({data:{name:"Synthetic terminal",pinAIEnabled:true,pinAIRevision:1}});
+ const p=await db.property.create({data:{name:"Synthetic terminal property",organizationId:org.id,status:"ACTIVE"}});
+ const who=await db.dashboardUser.create({data:{organizationId:org.id,email:stamp+"@example.invalid",passwordHash:"synthetic",role:"ORG_ADMIN"}});
+ const base=await db.subscription.create({data:{organizationId:org.id,status:"PAST_DUE",stripeSubscriptionId:"sub_base_"+stamp,stripeCustomerId:"cus_"+stamp,entitledLocks:1}});
+ const row=await db.pinAIMonthlyMembership.create({data:{organizationId:org.id,propertyId:p.id,state:"PAID",termsVersion:PIN_AI_MONTHLY_TERMS.version,acceptedBy:who.id,acceptedAt:new Date(),consentPropertyRevision:0,consentOrganizationRevision:1,stripeCustomerId:base.stripeCustomerId!,stripePriceId:"price_ai",stripeSubscriptionId:"sub_ai_"+stamp,stripeInvoiceId:"in_old_"+stamp,paidFrom:new Date(Date.now()-60000),paidThrough:new Date(Date.now()+86400000)}});
+ let calls=0;
+ const provider:any={cancelAtRenewal:async(scope:any,terminal:boolean)=>{assert.equal(scope.stripeSubscriptionId,row.stripeSubscriptionId);assert.equal(terminal,true);calls++;},readSubscription:async(scope:any,id:string)=>({subscription:{id,livemode:false,customer:base.stripeCustomerId,status:"canceled",metadata:{flow:"pin_ai_monthly_membership",membershipId:scope.id,membershipRevision:String(scope.revision),organizationId:org.id,propertyId:p.id},items:{data:[{price,quantity:1}]},cancel_at_period_end:false,latest_invoice:null},invoice:null})};
+ const scope={organizationId:org.id,stripeSubscriptionId:base.stripeSubscriptionId!,stripeCustomerId:base.stripeCustomerId!};
+ await stopMonthlyForTerminatedBase(db,env,scope,provider,false);assert.equal(calls,0);
+ await db.subscription.update({where:{organizationId:org.id},data:{status:"CANCELED"}});
+ await stopMonthlyForTerminatedBase(db,env,{...scope,stripeSubscriptionId:"sub_other"},provider,false);assert.equal(calls,0);
+ await stopMonthlyForTerminatedBase(db,env,scope,provider,false);assert.equal(calls,1);const saved=await db.pinAIMonthlyMembership.findUniqueOrThrow({where:{id:row.id}});assert.equal(saved.state,"CANCELED");assert.equal(saved.stripeInvoiceId,row.stripeInvoiceId);
+ await stopMonthlyForTerminatedBase(db,env,scope,provider,false);assert.equal(calls,1);
+ assert.equal((await db.subscription.findUniqueOrThrow({where:{organizationId:org.id}})).status,"CANCELED");
+ }finally{await db.$disconnect();}
 });

@@ -2,7 +2,7 @@ import type Stripe from "stripe";
 import type {PrismaClient,PinAIMonthlyMembership} from "@prisma/client";
 import {PIN_AI_MONTHLY_SUBSCRIPTION_FLOW,isPinAIMonthlySubscription} from "./monthly-membership.policy.js";
 import {createMonthlyPinAIProvider} from "./monthly-membership.stripe-provider.js";
-import {reconcileMonthlyPinAISubscription} from "./monthly-membership.service.js";
+import {reconcileMonthlyPinAISubscription,stopMonthlyForTerminatedBase} from "./monthly-membership.service.js";
 type Env=Readonly<Record<string,string|undefined>>;
 function ref(value:unknown):string|null {return typeof value==="string"?value: value&&typeof value==="object"&&"id" in value&&typeof value.id==="string"?value.id:null;}
 export function monthlyStripeLiveMode(env:Env):boolean{
@@ -61,9 +61,16 @@ export async function handleMonthlyPinAIStripeEvent(db:PrismaClient,stripe:Strip
   if(!conditions.length)return false;
   row=await db.pinAIMonthlyMembership.findFirst({where:{OR:conditions}});if(!row)return false;
   if(event.livemode!==monthlyStripeLiveMode(env)||(chargeId&&row.stripeChargeId&&chargeId!==row.stripeChargeId)||(paymentIntentId&&row.stripePaymentIntentId&&paymentIntentId!==row.stripePaymentIntentId)||(invoiceId&&row.stripeInvoiceId!==invoiceId)||(event.type==="charge.refunded"&&ref(object.customer)!==row.stripeCustomerId))throw Error("PIN_AI_MONTHLY_RISK_EVENT_SCOPE_MISMATCH");
-  await db.pinAIMonthlyMembership.updateMany({where:{id:row.id,revision:row.revision,stripeInvoiceId:row.stripeInvoiceId},data:{state:"RISK_REVIEW"}});return true;
+  // Keep confirmed terminal cancellation terminal; the event ledger retains
+  // the risk evidence without making an already-closed contract unarchivable.
+  if(!["CANCELED","CHECKOUT_EXPIRED"].includes(row.state))await db.pinAIMonthlyMembership.updateMany({where:{id:row.id,revision:row.revision,stripeInvoiceId:row.stripeInvoiceId,state:{notIn:["CANCELED","CHECKOUT_EXPIRED"]}},data:{state:"RISK_REVIEW"}});return true;
  }else return false;
  if(!row||!subscriptionId)return true;
- if(row.state==="RISK_REVIEW")return true; // explicit review before re-enabling a reversed/disputed invoice
- await reconcileMonthlyPinAISubscription(db,env,row,subscriptionId,createMonthlyPinAIProvider(stripe,env,monthlyStripeLiveMode(env)),monthlyStripeLiveMode(env),new Date());return true;
+ const provider=createMonthlyPinAIProvider(stripe,env,monthlyStripeLiveMode(env));
+ await reconcileMonthlyPinAISubscription(db,env,row,subscriptionId,provider,monthlyStripeLiveMode(env),new Date());
+ const base=await db.subscription.findUnique({where:{organizationId:row.organizationId},select:{stripeSubscriptionId:true,stripeCustomerId:true,status:true}});
+ if(base?.stripeSubscriptionId&&base.stripeCustomerId===row.stripeCustomerId&&["CANCELED","INCOMPLETE_EXPIRED"].includes(base.status)){
+  await stopMonthlyForTerminatedBase(db,env,{organizationId:row.organizationId,stripeCustomerId:row.stripeCustomerId,stripeSubscriptionId:base.stripeSubscriptionId},provider,monthlyStripeLiveMode(env));
+ }
+ return true;
 }

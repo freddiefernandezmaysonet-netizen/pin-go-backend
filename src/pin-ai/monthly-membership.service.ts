@@ -35,7 +35,7 @@ function organizationConsentStillValid(consentRevision:number,current:{pinAIRevi
  return current.pinAIRevision===consentRevision||
   (consentRevision===0&&current.pinAIRevision===1&&current.pinAIEnabled&&pinAIAllOrganizationsAvailable(env));
 }
-function checkoutRowView(row:PinAIMonthlyMembership|null){return row?{state:row.state,canCancel:!!row.stripeSubscriptionId&&row.state!=="CANCELED",cancelAtPeriodEnd:row.cancelAtPeriodEnd,paidThrough:row.paidThrough,revision:row.revision}:null;}
+function checkoutRowView(row:PinAIMonthlyMembership|null){return row?{state:row.state,canCancel:(!!row.stripeSubscriptionId||!!row.stripeCheckoutSessionId&&row.state==="CHECKOUT_PENDING")&&!["CANCELED","CHECKOUT_EXPIRED"].includes(row.state),cancelAtPeriodEnd:row.cancelAtPeriodEnd,paidThrough:row.paidThrough,revision:row.revision}:null;}
 export async function getMonthlyPinAISettings(db:Db,env:Env,actor:Actor,propertyId:string){return db.$transaction(async tx=>{
  const row=await scopedProperty(tx,actor,propertyId);const membership=await tx.pinAIMonthlyMembership.findUnique({where:{propertyId:row.id}});
  const haas=env.PIN_AI_HAAS_INCLUDED_ENABLED==="true"?await lookupPropertyHaasCoverage(tx,{organizationId:actor.orgId,propertyId:row.id}):"NOT_INCLUDED";
@@ -74,6 +74,8 @@ export async function beginMonthlyPinAICheckout(db:Db,env:Env,actor:Actor,proper
 async function applyEnabledProperty(tx:Tx,scope:PinAIMonthlyMembership,env:Env){
  const row=await tx.property.findFirst({where:{id:scope.propertyId,organizationId:scope.organizationId,status:"ACTIVE"},select:{id:true,pinAIEnabled:true,pinAITermsVersion:true,pinAIRevision:true,pinAIFeeExempt:true,organization:{select:{pinAIRevision:true,pinAIEnabled:true}}}});
  if(!row||row.pinAIFeeExempt)return false;
+ const currentBase=await tx.subscription.findUnique({where:{organizationId:scope.organizationId},select:{stripeCustomerId:true,stripeSubscriptionId:true,status:true}});
+ if(!currentBase?.stripeSubscriptionId||currentBase.stripeCustomerId!==scope.stripeCustomerId||!["ACTIVE","TRIALING"].includes(currentBase.status))return false;
  if(await lookupPropertyHaasCoverage(tx,{organizationId:scope.organizationId,propertyId:scope.propertyId})!=="NOT_INCLUDED")return false;
  if(row.pinAITermsVersion===PIN_AI_MONTHLY_TERMS.version)return true; // Never toggle on renewal.
  // A first successful property checkout initializes an otherwise unconfigured
@@ -92,14 +94,54 @@ export async function reconcileMonthlyPinAISubscription(db:Db,env:Env,scope:PinA
   if(current.revision!==scope.revision||current.organizationId!==scope.organizationId||current.propertyId!==scope.propertyId||current.stripeCustomerId!==scope.stripeCustomerId||current.stripePriceId!==scope.stripePriceId)return bad(409,"PIN_AI_MONTHLY_SCOPE_REVIEW");
   const evidence=resolveMonthlyEvidence(current,read.subscription,read.invoice,now,live);
   let state:string=evidence.state;
+  // A cancellation/readback must never resurrect a disputed or refunded paid
+  // interval. Terminal cancellation can still close that billing exposure.
+  if(current.state==="RISK_REVIEW"&&state!=="CANCELED")state="RISK_REVIEW";
   if(state==="PAID"&&!await applyEnabledProperty(tx,current,env))state="PAID_REVIEW";
   const saved=await tx.pinAIMonthlyMembership.updateMany({where:{id:current.id,revision:current.revision,OR:[{stripeSubscriptionId:null},{stripeSubscriptionId:subscriptionId}],AND:[{OR:[{lastVerifiedAt:null},{lastVerifiedAt:{lte:now}}]}]},data:{...evidence,state,lastVerifiedAt:now}});
   if(saved.count!==1)return bad(409,"PIN_AI_MONTHLY_SCOPE_REVIEW");return{state};
  },{isolationLevel:"Serializable"});
 }
+async function stopMonthlyBilling(db:Db,env:Env,scope:PinAIMonthlyMembership,provider:Provider,live:boolean,now:Date,forceTerminal=false){
+ if(["CANCELED","CHECKOUT_EXPIRED"].includes(scope.state))return{state:scope.state};
+ let subscriptionId=scope.stripeSubscriptionId;
+ if(!subscriptionId){
+  if(!scope.stripeCheckoutSessionId||scope.state!=="CHECKOUT_PENDING")return bad(409,"PIN_AI_MONTHLY_CHECKOUT_RECONCILIATION_REQUIRED");
+  const checked=await provider.closeCheckout(scope,scope.stripeCheckoutSessionId);
+  if(checked.kind==="expired"){
+   const saved=await db.pinAIMonthlyMembership.updateMany({where:{id:scope.id,revision:scope.revision,stripeSubscriptionId:null,stripeCheckoutSessionId:scope.stripeCheckoutSessionId,state:{in:["CHECKOUT_PENDING","CHECKOUT_EXPIRED"]}},data:{state:"CHECKOUT_EXPIRED",lastVerifiedAt:now}});
+   if(saved.count!==1)return bad(409,"PIN_AI_MONTHLY_SCOPE_REVIEW");return{state:"CHECKOUT_EXPIRED"};
+  }
+  subscriptionId=checked.subscriptionId;
+  // Checkout may have completed just as cancellation was requested.
+  // Persist exact paid/readback evidence first so terminal cancellation does
+  // not discard the invoice or consent; never send a second payment request.
+  await reconcileMonthlyPinAISubscription(db,env,scope,subscriptionId,provider,live,now);
+  const refreshed=await db.pinAIMonthlyMembership.findUniqueOrThrow({where:{id:scope.id}});
+  if(refreshed.revision!==scope.revision||refreshed.stripeSubscriptionId!==subscriptionId)return bad(409,"PIN_AI_MONTHLY_SCOPE_REVIEW");
+  scope=refreshed;
+ }
+ await provider.cancelAtRenewal({...scope,stripeSubscriptionId:subscriptionId},forceTerminal);
+ return reconcileMonthlyPinAISubscription(db,env,scope,subscriptionId,provider,live,now);
+}
+// A canceled base membership cannot leave independent per-property renewals
+// billing a former customer. Exact existing base id/customer and terminal state
+// must still match. Temporary past_due stays untouched. Stripe cancellation
+// never issues a new invoice or automatic refund; prior paid evidence remains.
+export async function stopMonthlyForTerminatedBase(db:Db,env:Env,baseScope:{organizationId:string;stripeSubscriptionId:string;stripeCustomerId:string},provider:Provider,live:boolean,now=nowDefault()){
+ if(env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED!=="true")return;
+ const stillTerminated=async()=>{const base=await db.subscription.findUnique({where:{organizationId:baseScope.organizationId},select:{stripeSubscriptionId:true,stripeCustomerId:true,status:true}});
+ return base?.stripeSubscriptionId===baseScope.stripeSubscriptionId&&base.stripeCustomerId===baseScope.stripeCustomerId&&["CANCELED","INCOMPLETE_EXPIRED"].includes(base.status);};
+ if(!await stillTerminated())return;
+ const rows=await db.pinAIMonthlyMembership.findMany({where:{organizationId:baseScope.organizationId,stripeCustomerId:baseScope.stripeCustomerId,state:{notIn:["CANCELED","CHECKOUT_EXPIRED"]}}});
+ for(const row of rows){
+  if(!await stillTerminated())return;
+  await stopMonthlyBilling(db,env,row,provider,live,now,true);
+ }
+}
 export async function cancelMonthlyPinAI(db:Db,env:Env,actor:Actor,propertyId:string,provider:Provider,live:boolean,now=nowDefault()){
- const scope=await db.$transaction(async tx=>{const property=await scopedProperty(tx,actor,propertyId);const row=await tx.pinAIMonthlyMembership.findUnique({where:{propertyId:property.id}});if(!row||row.organizationId!==actor.orgId||!row.stripeSubscriptionId)return bad(404,"PIN_AI_MONTHLY_SUBSCRIPTION_NOT_FOUND");return row;});
- await provider.cancelAtRenewal(scope);return reconcileMonthlyPinAISubscription(db,env,scope,scope.stripeSubscriptionId!,provider,live,now);
+ const scope=await db.$transaction(async tx=>{const property=await scopedProperty(tx,actor,propertyId);const row=await tx.pinAIMonthlyMembership.findUnique({where:{propertyId:property.id}});if(!row||row.organizationId!==actor.orgId)return bad(404,"PIN_AI_MONTHLY_SUBSCRIPTION_NOT_FOUND");return row;});
+ return stopMonthlyBilling(db,env,scope,provider,live,now);
 }
 export async function enableIncludedHaasPinAI(db:Db,env:Env,actor:Actor,propertyId:string,body:unknown,now=nowDefault()){
  if(env.PIN_AI_HAAS_INCLUDED_ENABLED!=="true")return bad(503,"PIN_AI_HAAS_INCLUDED_UNAVAILABLE");

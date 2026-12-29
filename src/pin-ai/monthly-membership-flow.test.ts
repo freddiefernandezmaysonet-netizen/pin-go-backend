@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";import {test} from "node:test";
-import {beginMonthlyPinAICheckout,enableIncludedHaasPinAI} from "./monthly-membership.service.js";
+import {beginMonthlyPinAICheckout,enableIncludedHaasPinAI,cancelMonthlyPinAI} from "./monthly-membership.service.js";
 import {createMonthlyPinAIProvider} from "./monthly-membership.stripe-provider.js";
 import {handleMonthlyPinAIStripeEvent} from "./monthly-membership.webhook.js";
 import {PIN_AI_MONTHLY_TERMS,PIN_AI_MONTHLY_SUBSCRIPTION_FLOW} from "./monthly-membership.policy.js";
@@ -50,4 +50,32 @@ test("Stripe Clover invoice events route by parent.subscription_details and use 
  assert.equal(f.base.amount,59980);
  const contradictory:any=structuredClone(event);contradictory.data.object.subscription="sub_annual";
  await assert.rejects(handleMonthlyPinAIStripeEvent(f.db,f.stripe,contradictory,env),/SCOPE_MISMATCH/);
+});
+
+test("cancelling a checkout that completed concurrently retains the paid invoice and stops renewal without a second checkout",async()=>{
+ const f=fixture(),p=createMonthlyPinAIProvider(f.stripe,env,false);await beginMonthlyPinAICheckout(f.db,env,actor,"p1",consent,p);f.setPaid(true);
+ f.stripe.checkout.sessions.retrieve=async()=>({id:"cs_ai",customer:"cus_base",mode:"subscription",livemode:false,status:"complete",payment_status:"paid",subscription:"sub_ai",metadata:f.calls[0].params.metadata});
+ await cancelMonthlyPinAI(f.db,env,actor,"p1",p,false);
+ assert.equal(f.calls.length,1);assert.equal(f.membership.value.stripeInvoiceId,"in_ai");assert.equal(f.membership.value.stripeSubscriptionId,"sub_ai");assert.equal(f.membership.value.cancelAtPeriodEnd,true);
+});
+test("requesting cancellation must not reactivate a disputed paid property",async()=>{
+ const f=fixture(),p=createMonthlyPinAIProvider(f.stripe,env,false);await beginMonthlyPinAICheckout(f.db,env,actor,"p1",consent,p);f.setPaid(true);await handleMonthlyPinAIStripeEvent(f.db,f.stripe,f.completed() as any,env);
+ f.membership.value.state="RISK_REVIEW";await cancelMonthlyPinAI(f.db,env,actor,"p1",p,false);assert.equal(f.membership.value.state,"RISK_REVIEW");assert.equal(f.membership.value.cancelAtPeriodEnd,true);
+});
+
+test("locally signed Stripe invoice event passes SDK verification; tampered payload cannot activate",async()=>{
+ const {default:Stripe}=await import("stripe");
+ const sdk=new Stripe("sk_test_fixture_not_real",{apiVersion:"2023-10-16"});
+ const f=fixture(),p=createMonthlyPinAIProvider(f.stripe,env,false);
+ await beginMonthlyPinAICheckout(f.db,env,actor,"p1",consent,p);
+ f.setPaid(true);
+ const secret="whsec_local_fixture_only";
+ const payload=JSON.stringify({id:"evt_fixture",type:"invoice.paid",api_version:"2025-12-15.clover",livemode:false,data:{object:{id:"in_ai",customer:"cus_base",amount_paid:1000,status:"paid",parent:{type:"subscription_details",subscription_details:{subscription:"sub_ai",metadata:f.calls[0].params.metadata}}}}});
+ const signature=sdk.webhooks.generateTestHeaderString({payload,secret});
+ assert.throws(()=>sdk.webhooks.constructEvent(payload.replace("1000","2000"),signature,secret));
+ assert.equal(f.property.pinAIEnabled,false);
+ const verified=sdk.webhooks.constructEvent(payload,signature,secret);
+ assert.equal(await handleMonthlyPinAIStripeEvent(f.db,f.stripe,verified,env),true);
+ assert.equal(f.membership.value.state,"PAID");
+ assert.equal(f.property.pinAIEnabled,true);
 });

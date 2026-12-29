@@ -30,12 +30,38 @@ export function createMonthlyPinAIProvider(stripe:Stripe, env:Readonly<Record<st
    return {id:session.id,url:session.url};
   },
   readSubscription,
-  async cancelAtRenewal(scope:MonthlyScope){
+  async closeCheckout(scope:MonthlyScope,sessionId:string){
+   const ref=(x:unknown)=>typeof x==="string"?x:x&&typeof x==="object"&&"id" in x?x.id:null;
+   const read=async()=>{
+    const session=await stripe.checkout.sessions.retrieve(sessionId);
+    const metadata=monthlySubscriptionMetadata(scope);
+    if(session.id!==sessionId||session.livemode!==live||session.mode!=="subscription"||ref(session.customer)!==scope.stripeCustomerId||
+     Object.entries(metadata).some(([k,v])=>session.metadata?.[k]!==v))throw Error("PIN_AI_MONTHLY_CHECKOUT_EVIDENCE_INVALID");
+    return session;
+   };
+   let session=await read();
+   if(session.status==="open"){
+    try{await stripe.checkout.sessions.expire(sessionId,{}, {idempotencyKey:`pin-ai-monthly:${scope.id}:${scope.revision}:expire`});}
+    catch(error){session=await read();if(session.status==="open")throw error;}
+    session=await read();
+   }
+   if(session.status==="expired"&&session.payment_status==="unpaid"&&!session.subscription)return {kind:"expired" as const};
+   const subscriptionId=ref(session.subscription);
+   if(session.status==="complete"&&typeof subscriptionId==="string")return {kind:"subscription" as const,subscriptionId};
+   throw Error("PIN_AI_MONTHLY_CHECKOUT_EXPIRY_UNVERIFIED");
+  },
+  async cancelAtRenewal(scope:MonthlyScope,forceTerminal=false){
    if(!scope.stripeSubscriptionId)throw Error("PIN_AI_MONTHLY_NO_SUBSCRIPTION");
-   await readSubscription(scope,scope.stripeSubscriptionId);
-   await stripe.subscriptions.update(scope.stripeSubscriptionId,{cancel_at_period_end:true},{idempotencyKey:`pin-ai-monthly:${scope.id}:${scope.revision}:cancel`});
+   const before=await readSubscription(scope,scope.stripeSubscriptionId);
+   if(before.subscription.status==="canceled")return before;
+   if(forceTerminal||["incomplete","incomplete_expired","unpaid"].includes(before.subscription.status)){
+    if(before.subscription.status==="incomplete_expired")return before;
+    await stripe.subscriptions.cancel(scope.stripeSubscriptionId,{invoice_now:false,prorate:false},{idempotencyKey:`pin-ai-monthly:${scope.id}:${scope.revision}:cancel-terminal`});
+   }else if(!before.subscription.cancel_at_period_end){
+    await stripe.subscriptions.update(scope.stripeSubscriptionId,{cancel_at_period_end:true},{idempotencyKey:`pin-ai-monthly:${scope.id}:${scope.revision}:cancel`});
+   }
    const read=await readSubscription(scope,scope.stripeSubscriptionId);
-   if(!read.subscription.cancel_at_period_end&&read.subscription.status!=="canceled")throw Error("PIN_AI_MONTHLY_CANCELLATION_UNCONFIRMED");
+   if(forceTerminal?read.subscription.status!=="canceled":!read.subscription.cancel_at_period_end&&read.subscription.status!=="canceled")throw Error("PIN_AI_MONTHLY_CANCELLATION_UNCONFIRMED");
    return read;
   },
  };

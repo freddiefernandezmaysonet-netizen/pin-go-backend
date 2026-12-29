@@ -1,3 +1,4 @@
+import {hasOpenMonthlyBilling,PIN_AI_MONTHLY_BILLING_OPEN} from "../pin-ai/monthly-membership-lifecycle.js";
 import {PIN_AI_MONTHLY_TERMS} from "../pin-ai/monthly-membership.policy.js";
 import {PIN_AI_HAAS_INCLUDED_TERMS} from "../pin-ai/haas-inclusion.policy.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -97,6 +98,7 @@ export async function setPinAIOrganization(db: PrismaClient, actor: Actor, organ
   const input = updateBody(body, false);
   return db.$transaction(async tx => {
     await authorize(tx, actor, true);
+    if(!input.enabled&&await hasOpenMonthlyBilling(tx,{organizationId}))reject(409,PIN_AI_MONTHLY_BILLING_OPEN);
     const result = await tx.organization.updateMany({ where: { id: organizationId, pinAIRevision: input.revision },
       data: { pinAIEnabled: input.enabled, pinAIRevision: { increment: 1 } } });
     if (result.count !== 1) reject(409, "PIN_AI_ACTIVATION_CONFLICT");
@@ -150,7 +152,8 @@ export async function setPinAIProperty(db: PrismaClient, env: ActivationEnvironm
     await authorize(tx, actor);
     const row = await tx.property.findFirst({ where: { id: propertyId, organizationId: actor.orgId, status: "ACTIVE" }, select: propertySelect });
     if (!row) return reject(404, "PROPERTY_NOT_FOUND");
-    if (row.pinAITermsVersion===PIN_AI_MONTHLY_TERMS.version || (input.enabled&&(row.pinAITermsVersion===PIN_AI_HAAS_INCLUDED_TERMS.version || (env.PIN_AI_MONTHLY_MEMBERSHIP_NEW_CHECKOUT_ENABLED==="true"&&!row.pinAIFeeExempt&&!row.pinAIEnabled))))reject(409,"PIN_AI_MONTHLY_ACTIVATION_REQUIRED");
+    if(!input.enabled&&await hasOpenMonthlyBilling(tx,{organizationId:actor.orgId,propertyId}))reject(409,PIN_AI_MONTHLY_BILLING_OPEN);
+    if (input.enabled&&(row.pinAITermsVersion===PIN_AI_MONTHLY_TERMS.version || row.pinAITermsVersion===PIN_AI_HAAS_INCLUDED_TERMS.version || (env.PIN_AI_MONTHLY_MEMBERSHIP_NEW_CHECKOUT_ENABLED==="true"&&!row.pinAIFeeExempt&&!row.pinAIEnabled)))reject(409,"PIN_AI_MONTHLY_ACTIVATION_REQUIRED");
     if (input.enabled && !hasCurrentAcceptance(row, env) && !input.acceptsCurrentTerms) reject(428, "PIN_AI_BILLING_TERMS_REQUIRED");
     if (row.organization.pinAIRevision !== input.orgRevision || row.pinAIRevision !== input.revision) reject(409, "PIN_AI_ACTIVATION_CONFLICT");
     if (input.enabled && !organizationAvailable(row, env)) reject(403, "PIN_AI_ORGANIZATION_NOT_ENABLED");
