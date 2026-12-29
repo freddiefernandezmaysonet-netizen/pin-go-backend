@@ -134,10 +134,20 @@ export async function stopMonthlyForTerminatedBase(db:Db,env:Env,baseScope:{orga
  return base?.stripeSubscriptionId===baseScope.stripeSubscriptionId&&base.stripeCustomerId===baseScope.stripeCustomerId&&["CANCELED","INCOMPLETE_EXPIRED"].includes(base.status);};
  if(!await stillTerminated())return;
  const rows=await db.pinAIMonthlyMembership.findMany({where:{organizationId:baseScope.organizationId,stripeCustomerId:baseScope.stripeCustomerId,state:{notIn:["CANCELED","CHECKOUT_EXPIRED"]}}});
+ let requiresReconciliation=false;
  for(const row of rows){
-  if(!await stillTerminated())return;
-  await stopMonthlyBilling(db,env,row,provider,live,now,true);
+  if(!await stillTerminated())break;
+  try {
+   await stopMonthlyBilling(db,env,row,provider,live,now,true);
+  } catch {
+   // An unresolved/lost Checkout or provider error on one property must not
+   // prevent stopping identifiable renewals on other properties. Do not guess
+   // provider IDs or mark the unresolved scope terminal without evidence.
+   requiresReconciliation=true;
+  }
  }
+ // Keep the delivery retryable; verified closed rows are excluded on replay.
+ if(requiresReconciliation)return bad(409,"PIN_AI_MONTHLY_BASE_SHUTDOWN_RECONCILIATION_REQUIRED");
 }
 export async function cancelMonthlyPinAI(db:Db,env:Env,actor:Actor,propertyId:string,provider:Provider,live:boolean,now=nowDefault()){
  const scope=await db.$transaction(async tx=>{const property=await scopedProperty(tx,actor,propertyId);const row=await tx.pinAIMonthlyMembership.findUnique({where:{propertyId:property.id}});if(!row||row.organizationId!==actor.orgId)return bad(404,"PIN_AI_MONTHLY_SUBSCRIPTION_NOT_FOUND");return row;});

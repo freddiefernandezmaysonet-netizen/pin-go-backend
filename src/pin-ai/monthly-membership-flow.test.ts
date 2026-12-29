@@ -79,3 +79,25 @@ test("locally signed Stripe invoice event passes SDK verification; tampered payl
  assert.equal(f.membership.value.state,"PAID");
  assert.equal(f.property.pinAIEnabled,true);
 });
+
+test("terminal base shutdown isolates unresolved Checkout and is replay-safe in both row orders",async()=>{
+ const {stopMonthlyForTerminatedBase}=await import("./monthly-membership.service.js");
+ for(const pendingFirst of [true,false]){
+  const f=fixture(),p=createMonthlyPinAIProvider(f.stripe,env,false);
+  await beginMonthlyPinAICheckout(f.db,env,actor,"p1",consent,p);f.setPaid(true);
+  await handleMonthlyPinAIStripeEvent(f.db,f.stripe,f.completed() as any,env);
+  const paid={...f.membership.value},pending={...paid,id:"pending",propertyId:"p2",state:"CHECKOUT_PENDING",stripeCheckoutSessionId:null,stripeSubscriptionId:null,stripeInvoiceId:null};
+  f.base.status="CANCELED";
+  const rows=pendingFirst?[pending,paid]:[paid,pending];
+  f.db.pinAIMonthlyMembership.findMany=async()=>rows.filter(r=>!["CANCELED","CHECKOUT_EXPIRED"].includes(r.state));
+  f.db.pinAIMonthlyMembership.findUniqueOrThrow=async({where}:any)=>({...rows.find(x=>x.id===where.id)});
+  f.db.pinAIMonthlyMembership.updateMany=async({where,data}:any)=>{const row=rows.find(r=>r.id===where.id);assert.ok(row);Object.assign(row,data);return{count:1};};
+  let calls=0;
+  const provider:any={cancelAtRenewal:async(scope:any,terminal:boolean)=>{assert.equal(scope.id,paid.id);assert.equal(scope.stripeSubscriptionId,"sub_ai");assert.equal(terminal,true);calls++;},readSubscription:async()=>({subscription:{...f.sub(),status:"canceled"},invoice:f.invoice()}),closeCheckout:async()=>{throw Error("no provider ID");}};
+  const baseScope={organizationId:"org",stripeCustomerId:"cus_base",stripeSubscriptionId:"sub_annual"};
+  for(let i=0;i<2;i++){
+   await assert.rejects(stopMonthlyForTerminatedBase(f.db,env,baseScope,provider,false),/PIN_AI_MONTHLY_BASE_SHUTDOWN_RECONCILIATION_REQUIRED/);
+   assert.equal(calls,1);assert.equal(paid.state,"CANCELED");assert.equal(pending.state,"CHECKOUT_PENDING");assert.equal(pending.stripeSubscriptionId,null);assert.equal(pending.stripeCheckoutSessionId,null);
+  }
+ }
+});
