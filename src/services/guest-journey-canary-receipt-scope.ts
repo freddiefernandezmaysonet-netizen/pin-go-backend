@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import type { ProviderDeliveryOutcome } from "./guest-journey-communications-delivery-outcome.service";
+import type { ProviderDeliveryOutcome } from "./guest-journey-communications-delivery-outcome.service.js";
 export const CANARY_EMAIL_TAG = "pingo_canary_message_id";
 export type CanaryReceiptScope = {organizationId: string; propertyId: string; reservationId: string; messageLogId: string};
 export const isCanaryMessageId = (value: unknown): value is string =>
