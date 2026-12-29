@@ -3,6 +3,7 @@ import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
 import Twilio from "twilio";
 import { extractResendCanaryTag, isCanaryMessageId, isScopedCanaryReceiptAllowed } from "../services/guest-journey-canary-receipt-scope";
+import { RESEND_QA_RECIPIENT } from "../services/guest-journey-canary-resend-test-mode";
 
 import {
   normalizeResendDeliveryEvent,
@@ -144,15 +145,31 @@ export function buildMessageDeliveryWebhookRouter(
       }
 
       try {
-        if (canary) {
-          const tag=extractResendCanaryTag(event);
+        // Resend's existing team-wide webhook cannot filter by sending key.
+        // Reuse its original signature verification, but capture only the
+        // explicitly enabled, synthetic, exact-scope canary. Untagged Legacy
+        // events keep their existing path and capture configuration.
+        const tag = extractResendCanaryTag(event);
+        const sharedCanary = !canary &&
+          env.GUEST_JOURNEY_CANARY_EMAIL_SHARED_WEBHOOK_ENABLED === "1" &&
+          tag.tagged;
+        if (canary || sharedCanary) {
+          if (sharedCanary && (
+              env.GUEST_JOURNEY_CANARY_RESEND_TEST_MODE !== "1" ||
+              env.MESSAGE_DELIVERY_ACCOUNT_BINDING_ENABLED !== "1" ||
+              !env.GUEST_JOURNEY_CANARY_RESEND_TEST_ACCOUNT_KEY?.trim() ||
+              env.GUEST_JOURNEY_CANARY_RESEND_TEST_ACCOUNT_KEY.trim() !== env.MESSAGE_DELIVERY_RESEND_ACCOUNT_KEY?.trim() ||
+              tag.recipient !== RESEND_QA_RECIPIENT)) {
+            return res.status(202).json({ok:true,ignored:true});
+          }
           if (!tag.messageId || !tag.recipient ||
               !await isScopedCanaryReceiptAllowed(prisma,env,"email",tag.messageId,tag.recipient,outcome)) {
             return res.status(202).json({ok:true,ignored:true});
           }
         }
         const receipt = await captureVerifiedDeliveryReceipt(prisma, outcome, { eventId: svixId },
-          canary ? {...env, MESSAGE_DELIVERY_RECEIPT_INBOX_MODE:"CAPTURE"} : env);
+          canary || sharedCanary ? {...env, MESSAGE_DELIVERY_RECEIPT_INBOX_MODE:"CAPTURE"} : env);
+        if (sharedCanary && !receipt.retained) throw Error("RESEND_SHARED_CANARY_RECEIPT_NOT_RETAINED");
         if (receipt.retained) {
           return res.status(200).json({ ok: true, retained: true, matched: false, applied: false });
         }

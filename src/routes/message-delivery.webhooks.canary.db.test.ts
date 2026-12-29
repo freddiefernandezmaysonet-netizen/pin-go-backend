@@ -8,6 +8,7 @@ import express from "express";
 import { buildMessageDeliveryWebhookRouter } from "./message-delivery.webhooks.routes";
 import { resolveTwilioStatusCallback } from "../integrations/twilio/twilio.client";
 import { CANARY_EMAIL_TAG, configuredCanaryScope } from "../services/guest-journey-canary-receipt-scope";
+import { RESEND_QA_RECIPIENT } from "../services/guest-journey-canary-resend-test-mode";
 import { recoverDeliveryReceipts as recover } from "../services/message-delivery-receipt-recovery.service";
 import { reconcileGuestJourneyCommunicationEvidence as reconcile } from "../services/guest-journey-communications-recovery.service";
 
@@ -16,7 +17,7 @@ test("signed canary callbacks persist early receipts, deliver after exact bind, 
  const db=new PrismaClient(); t.after(()=>db.$disconnect());
  const org=await db.organization.create({data:{name:"signed-fixture"}});
  const p=await db.property.create({data:{name:"signed-test",organizationId:org.id,isTestProperty:true}});
- const email="receiver@example.test",phone="+15005550006";
+ const email=RESEND_QA_RECIPIENT,phone="+15005550006";
  const r=await db.reservation.create({data:{propertyId:p.id,guestName:"synthetic",guestEmail:email,guestPhone:phone,checkIn:new Date(Date.now()+3600000),checkOut:new Date(Date.now()+86400000)}});
  const journey=await db.guestJourney.create({data:{reservationId:r.id}});
  const account="AC"+"1".repeat(32),smsToken="synthetic-twilio-token",
@@ -58,7 +59,7 @@ test("signed canary callbacks persist early receipts, deliver after exact bind, 
   const sig=createHmac("sha256",secret).update(id+"."+ts+"."+body).digest("base64");
   return fetch(base+path,{method:"POST",body,headers:{"content-type":"application/json","svix-id":id,"svix-timestamp":ts,"svix-signature":"v1,"+(opts.valid===false?"invalid":sig)}});
  };
- const sp="/webhooks/delivery/twilio/canary/"+smId,rp="/webhooks/delivery/resend/canary";
+ const sp="/webhooks/delivery/twilio/canary/"+smId,rp="/webhooks/delivery/resend/canary",shared="/webhooks/delivery/resend";
  const fullScope={...scope,messageLogId:smId},fullEmailScope={...scope,messageLogId:emId};
  assert.equal(resolveTwilioStatusCallback(env,fullScope,phone),"https://api.example.invalid"+sp);
  assert.equal(resolveTwilioStatusCallback(env,{...fullScope,reservationId:"wrong"},phone),"https://api.example.invalid/webhooks/delivery/twilio");
@@ -71,9 +72,36 @@ test("signed canary callbacks persist early receipts, deliver after exact bind, 
  assert.equal((await resend(rp,"wrong-key",emSid,emId,{ordinarySecret:true})).status,403);
  assert.equal((await resend(rp,"no-tag",emSid)).status,202);
  assert.equal((await resend(rp,"wrong-recipient",emSid,emId,{to:"outside@example.test"})).status,202);
+ // Shared ingress is off by default: the signed early event follows Legacy,
+ // finds no bound provider ID, and must not capture or apply evidence.
+ const disabled=await resend(shared,"shared-disabled",emSid,emId,{ordinarySecret:true});
+ assert.equal(disabled.status,200);assert.deepEqual(await disabled.json(),{ok:true,matched:false,applied:false});
+ env.GUEST_JOURNEY_CANARY_EMAIL_SHARED_WEBHOOK_ENABLED="1";
+ assert.equal((await resend(shared,"mode-off",emSid,emId,{ordinarySecret:true})).status,202);
+ env.GUEST_JOURNEY_CANARY_RESEND_TEST_MODE="1";
+ assert.equal((await resend(shared,"binding-off",emSid,emId,{ordinarySecret:true})).status,202);
+ env.MESSAGE_DELIVERY_ACCOUNT_BINDING_ENABLED="1";
+ env.GUEST_JOURNEY_CANARY_RESEND_TEST_ACCOUNT_KEY="different-namespace";
+ assert.equal((await resend(shared,"wrong-namespace",emSid,emId,{ordinarySecret:true})).status,202);
+ env.GUEST_JOURNEY_CANARY_RESEND_TEST_ACCOUNT_KEY="fixture-resend";
+ assert.equal((await resend(shared,"invalid-shared",emSid,emId,{ordinarySecret:true,valid:false})).status,403);
+ assert.equal((await resend(shared,"wrong-shared-secret",emSid,emId)).status,403);
+ assert.equal((await resend(shared,"unknown-tag",emSid,"gjfirst_"+"c".repeat(64),{ordinarySecret:true})).status,202);
+ assert.equal((await resend(shared,"malformed-tag",emSid,"invalid",{ordinarySecret:true})).status,202);
+ assert.equal((await resend(shared,"wrong-tag-legacy-id",legacyEmail.providerMessageId!,"gjfirst_"+"c".repeat(64),{ordinarySecret:true})).status,202);
+ assert.equal((await db.messageLog.findUniqueOrThrow({where:{id:legacyEmail.id}})).providerDeliveryStatus,null);
+ assert.equal((await resend(shared,"wrong-shared-recipient",emSid,emId,{ordinarySecret:true,to:"outside@example.test"})).status,202);
+ await db.property.update({where:{id:p.id},data:{isTestProperty:false}});
+ assert.equal((await resend(shared,"real-property",emSid,emId,{ordinarySecret:true})).status,202);
+ await db.property.update({where:{id:p.id},data:{isTestProperty:true}});
+ await db.messageLog.update({where:{id:emId},data:{providerAccountKey:"wrong-account"}});
+ assert.equal((await resend(shared,"wrong-account-binding",emSid,emId,{ordinarySecret:true})).status,202);
+ await db.messageLog.update({where:{id:emId},data:{providerAccountKey:null,providerMessageId:"different-resend-id"}});
+ assert.equal((await resend(shared,"wrong-provider-id",emSid,emId,{ordinarySecret:true})).status,202);
+ await db.messageLog.update({where:{id:emId},data:{providerMessageId:null}});
  assert.equal(await db.messageDeliveryReceipt.count(),0);
  assert.equal((await twilio(sp,smSid)).status,204);
- const reply=await resend(rp,"email-early",emSid,emId);assert.equal(reply.status,200);assert.equal((await reply.json()).retained,true);
+ const reply=await resend(shared,"email-early",emSid,emId,{ordinarySecret:true});assert.equal(reply.status,200);assert.equal((await reply.json()).retained,true);
  assert.equal(await db.messageDeliveryReceipt.count(),2);
  assert.equal((await recover(db,{MESSAGE_DELIVERY_RECEIPT_RECOVERY_MODE:"APPLY"},scope)).processed,0);
  await db.messageLog.update({where:{id:emId},data:{providerMessageId:emSid,providerAccountKey:"fixture-resend"}});
@@ -87,6 +115,8 @@ test("signed canary callbacks persist early receipts, deliver after exact bind, 
   assert.equal((await db.guestJourneyCoordinationIntent.findUniqueOrThrow({where:{id:i.id}})).status,"SUCCEEDED");
  }
  assert.equal((await twilio(sp,smSid)).status,204);
+ // Both authenticated routes deduplicate the exact event. No resend.
+ assert.equal((await resend(shared,"email-early",emSid,emId,{ordinarySecret:true})).status,200);
  assert.equal((await resend(rp,"email-early",emSid,emId)).status,200);
  assert.equal(await db.messageDeliveryReceipt.count(),2);
  // Repeat the identical signed-email event body, not a new event with a changed timestamp.
@@ -99,4 +129,10 @@ test("signed canary callbacks persist early receipts, deliver after exact bind, 
  env.GUEST_JOURNEY_CANARY_EXECUTE="0";
  assert.equal((await twilio(sp,smSid)).status,404);
  assert.equal((await resend(rp,"off",emSid,emId)).status,404);
+ assert.equal((await resend(shared,"off-shared",emSid,emId,{ordinarySecret:true})).status,202);
+ assert.equal(await db.messageDeliveryReceipt.count(),2);
+ // When the shared flag is deliberately off, normal webhook behavior remains.
+ env.GUEST_JOURNEY_CANARY_EMAIL_SHARED_WEBHOOK_ENABLED="0";
+ const legacyOff=await resend(shared,"ordinary-off",legacyEmail.providerMessageId!,undefined,{ordinarySecret:true});
+ assert.equal(legacyOff.status,200);assert.equal((await legacyOff.json()).matched,true);
 });
