@@ -274,6 +274,7 @@ dashboardReservationsRouter.get(
     const orgId = user.orgId as string;
     const id = req.params.id;
 
+    const accessSnapshotMs = Date.now();
     const reservation = await prisma.reservation.findFirst({
       where: {
         id,
@@ -375,6 +376,8 @@ dashboardReservationsRouter.get(
             endsAt: true,
             accessCodeMasked: true,
             ttlockKeyboardPwdId: true,
+            recoveryOperation: true,
+            recoveryExhaustedAt: true,
             lock: {
               select: {
                 id: true,
@@ -523,6 +526,13 @@ dashboardReservationsRouter.get(
         id: g.id,
         method: String(g.method),
         status: String(g.status),
+        // A scheduled end is not proof that TTLock deleted the credential.
+        scheduledWindowEnded: g.method === "PASSCODE_TIMEBOUND" &&
+          g.endsAt.getTime() <= accessSnapshotMs,
+        removalUnconfirmed: g.method === "PASSCODE_TIMEBOUND" &&
+          g.status === "ACTIVE" && g.endsAt.getTime() <= accessSnapshotMs,
+        removalRecoveryExhausted: g.recoveryOperation === "REVOKE" &&
+          g.recoveryExhaustedAt !== null,
         startsAt: g.startsAt.toISOString(),
         endsAt: g.endsAt.toISOString(),        
         codeMasked: g.accessCodeMasked ?? null,
