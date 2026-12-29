@@ -156,16 +156,34 @@ test("first-send recheck prevents withdrawn consent, payment loss and inactive r
 });
 
 test("strict first-send rejects OTA, not-due and expired reservations without declaring delivery", async () => {
-  for (const patch of [{ source: "Airbnb", externalProvider: "CHANNEX", externalId: "ota" },
-    { checkIn: new Date(now.getTime() + 5 * 3600000) },
-    { checkIn: new Date(now.getTime() - 86400000), checkOut: now }]) {
+  const futureCheckout = new Date(now.getTime() + 48 * 3600000);
+  for (const { patch, reason } of [
+    { patch: { source: "Airbnb", externalProvider: "CHANNEX", externalId: "ota" }, reason: "EXTERNAL_OWNER_REQUIRED" },
+    { patch: { checkIn: new Date(now.getTime() + 24 * 3600000 + 1), checkOut: futureCheckout }, reason: "NOT_DUE" },
+    { patch: { checkIn: new Date(now.getTime() - 86400000), checkOut: now }, reason: "STAY_ENDED" },
+  ]) {
     const f = fakePrisma({ message: { status: "APMS_PENDING" }, reservation: { ...firstSendReservation, ...patch } });
     const result = await executeGuestJourneyCommunicationDeliveryAdapter(f.prisma,
       claim({ messageLogId: "message-1", communicationType: "PRECHECKIN", channel: "sms" }, "REQUEST_COMMUNICATION"), firstSendOptions,
       { sendSms: async () => { throw Error("must not send"); }, sendEmail: noEmail });
     assert.equal(result.providerCalls, 0);
     assert.equal(result.completion.kind, "WAITING_FOR_EVIDENCE");
+    assert.equal(result.completion.errorCode, `COMMUNICATION_FIRST_SEND_${reason}`);
   }
+});
+
+test("first-send is due at exactly 24 hours, but provider acceptance is not delivery", async () => {
+  const f = fakePrisma({ message: { status: "APMS_PENDING" },
+    reservation: { ...firstSendReservation, checkIn: new Date(now.getTime() + 24 * 3600000),
+      checkOut: new Date(now.getTime() + 48 * 3600000) } });
+  let calls = 0;
+  const result = await executeGuestJourneyCommunicationDeliveryAdapter(f.prisma,
+    claim({ messageLogId: "message-1", communicationType: "PRECHECKIN", channel: "sms" }, "REQUEST_COMMUNICATION"), firstSendOptions,
+    { sendSms: async () => { calls++; return { sid: "SM-boundary", status: "queued" as const }; }, sendEmail: noEmail });
+  assert.equal(calls, 1);
+  assert.equal(result.providerCalls, 1);
+  assert.equal(result.completion.kind, "WAITING_FOR_EVIDENCE");
+  assert.equal(f.message.deliveredAt, null);
 });
 
 test("late provider acknowledgement is retained without delivery success or another send", async () => {
