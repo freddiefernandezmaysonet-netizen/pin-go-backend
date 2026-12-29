@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
 import {PrismaClient} from "@prisma/client";
-import {beginMonthlyPinAICheckout,enableIncludedHaasPinAI} from "./monthly-membership.service.js";
+import {beginMonthlyPinAICheckout,enableIncludedHaasPinAI,reconcileMonthlyPinAISubscription} from "./monthly-membership.service.js";
 import {createMonthlyPinAIProvider} from "./monthly-membership.stripe-provider.js";
 import {handleMonthlyPinAIStripeEvent} from "./monthly-membership.webhook.js";
 import {commercialPinAIEnabled} from "./property-activation.js";
@@ -53,7 +53,43 @@ test("native Postgres: HaaS activated without Checkout, unrelated property not i
   const who={id:host.id,orgId:org.id},provider={checkout:async()=>{throw Error("unexpected Stripe write");}} as any;
   await assert.rejects(beginMonthlyPinAICheckout(db,env,who,property.id,consent,provider),/PIN_AI_HAAS_INCLUDED/);
   await assert.rejects(enableIncludedHaasPinAI(db,env,who,other.id,{...consent,acceptedTermsVersion:PIN_AI_HAAS_INCLUDED_TERMS.version}),/PIN_AI_HAAS_COVERAGE_NOT_CONFIRMED/);
+  const historical=await db.pinAIMonthlyMembership.create({data:{organizationId:org.id,propertyId:property.id,state:"PAID",termsVersion:PIN_AI_MONTHLY_TERMS.version,acceptedBy:host.id,acceptedAt:new Date(),consentPropertyRevision:0,consentOrganizationRevision:1,stripeCustomerId:base.stripeCustomerId!,stripePriceId:"price_ai",stripeSubscriptionId:"sub_before_haas_"+stamp,stripeInvoiceId:"in_old_"+stamp}});
+  await assert.rejects(enableIncludedHaasPinAI(db,env,who,property.id,{...consent,acceptedTermsVersion:PIN_AI_HAAS_INCLUDED_TERMS.version}),/PIN_AI_MONTHLY_MEMBERSHIP_REVIEW/);
+  const terminal=await db.pinAIMonthlyMembership.update({where:{id:historical.id},data:{state:"CANCELED"}});
   await enableIncludedHaasPinAI(db,env,who,property.id,{...consent,acceptedTermsVersion:PIN_AI_HAAS_INCLUDED_TERMS.version});
-  assert.equal(await commercialPinAIEnabled(db,env,{organizationId:org.id,propertyId:property.id}),true);assert.deepEqual(await directPinAIFeeSnapshot(db,env,property.id,org.id),{});assert.equal(await db.pinAIMonthlyMembership.count({where:{organizationId:org.id}}),0);assert.deepEqual(await db.subscription.findUniqueOrThrow({where:{organizationId:org.id}}),base);
+  assert.deepEqual(await db.pinAIMonthlyMembership.findUniqueOrThrow({where:{id:terminal.id}}),terminal);
+  assert.equal(await commercialPinAIEnabled(db,env,{organizationId:org.id,propertyId:property.id}),true);assert.deepEqual(await directPinAIFeeSnapshot(db,env,property.id,org.id),{});assert.equal(await db.pinAIMonthlyMembership.count({where:{organizationId:org.id}}),1);assert.deepEqual(await db.subscription.findUniqueOrThrow({where:{organizationId:org.id}}),base);
  }finally{await db.$disconnect();}
+});
+
+test("native PostgreSQL: two independent paid properties keep original consent across first organization enablement in both orders, but admin disable and changed consent fail closed",{skip:!enabled},async()=>{
+ const db=new PrismaClient();
+ try{for(const scenario of ["AB","BA","DISABLE","PROPERTY_CHANGE"]){
+  const stamp=randomUUID(),org=await db.organization.create({data:{name:"Synthetic multi-property "+scenario,pinAIEnabled:false,pinAIRevision:0}});
+  const who=await db.dashboardUser.create({data:{organizationId:org.id,role:"ORG_ADMIN",email:stamp+"@example.invalid",passwordHash:"synthetic"}});
+  const actor={id:who.id,orgId:org.id},base=await db.subscription.create({data:{organizationId:org.id,status:"ACTIVE",stripeSubscriptionId:"sub_base_"+stamp,stripeCustomerId:"cus_"+stamp,entitledLocks:2}});
+  const a=await db.property.create({data:{name:"A",organizationId:org.id,status:"ACTIVE"}}),b=await db.property.create({data:{name:"B",organizationId:org.id,status:"ACTIVE"}});
+  const calls:string[]=[];
+  const provider:any={checkout:async(scope:any)=>{calls.push(scope.id);return{id:"cs_"+scope.id,url:"https://checkout.stripe.com/c/pay/fixture"}},readSubscription:async(scope:any,id:string)=>{
+   const start=Math.floor(Date.now()/1000)-60,end=start+2592000,line={price,quantity:1,period:{start,end},proration:false};
+   return{subscription:{id,livemode:false,customer:base.stripeCustomerId,status:"active",metadata:{flow:"pin_ai_monthly_membership",membershipId:scope.id,membershipRevision:String(scope.revision),organizationId:org.id,propertyId:scope.propertyId},items:{data:[line]},cancel_at_period_end:false,current_period_start:start,current_period_end:end,latest_invoice:"in_"+scope.id},invoice:{id:"in_"+scope.id,livemode:false,subscription:id,customer:base.stripeCustomerId,status:"paid",paid:true,currency:"usd",amount_due:1000,amount_paid:1000,charge:"ch_"+scope.id,payment_intent:"pi_"+scope.id,lines:{data:[line],has_more:false}}};
+  }};
+  const initial={...consent,organizationRevision:0};
+  await beginMonthlyPinAICheckout(db,env,actor,a.id,initial,provider);
+  await beginMonthlyPinAICheckout(db,env,actor,b.id,initial,provider);
+  const first=scenario==="BA"?b:a,second=scenario==="BA"?a:b;
+  const get=(id:string)=>db.pinAIMonthlyMembership.findUniqueOrThrow({where:{propertyId:id}});
+  const m1=await get(first.id);await reconcileMonthlyPinAISubscription(db,env,m1,"sub_"+m1.id,provider,false);
+  assert.equal((await get(first.id)).state,"PAID");
+  assert.equal((await db.organization.findUniqueOrThrow({where:{id:org.id}})).pinAIRevision,1);
+  if(scenario==="DISABLE")await db.organization.update({where:{id:org.id},data:{pinAIEnabled:false,pinAIRevision:{increment:1}}});
+  if(scenario==="PROPERTY_CHANGE")await db.property.update({where:{id:second.id},data:{pinAIRevision:{increment:1}}});
+  if(scenario==="AB"||scenario==="BA"){
+   const prior=await get(second.id);await beginMonthlyPinAICheckout(db,env,actor,second.id,{...initial,organizationRevision:1},provider);assert.equal((await get(second.id)).id,prior.id);assert.equal(new Set(calls).size,2);
+  }
+  const m2=await get(second.id);await reconcileMonthlyPinAISubscription(db,env,m2,"sub_"+m2.id,provider,false);
+  const state=(await get(second.id)).state,enabled=(await db.property.findUniqueOrThrow({where:{id:second.id}})).pinAIEnabled;
+  if(scenario==="AB"||scenario==="BA"){assert.equal(state,"PAID");assert.equal(enabled,true);}else{assert.equal(state,"PAID_REVIEW");assert.equal(enabled,false);}
+  assert.deepEqual(await db.subscription.findUniqueOrThrow({where:{organizationId:org.id}}),base);
+ }}finally{await db.$disconnect();}
 });

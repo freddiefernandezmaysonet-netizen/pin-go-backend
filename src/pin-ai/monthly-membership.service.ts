@@ -31,6 +31,10 @@ function assertRevision(row:Awaited<ReturnType<typeof scopedProperty>>,input:Ret
  if(row.pinAIRevision!==input.revision||row.organization.pinAIRevision!==input.organizationRevision)bad(409,"PIN_AI_ACTIVATION_CONFLICT");
  if(!currentPropertyAuthority(row,env))bad(403,"PIN_AI_ORGANIZATION_NOT_ENABLED");
 }
+function organizationConsentStillValid(consentRevision:number,current:{pinAIRevision:number;pinAIEnabled:boolean},env:Env){
+ return current.pinAIRevision===consentRevision||
+  (consentRevision===0&&current.pinAIRevision===1&&current.pinAIEnabled&&pinAIAllOrganizationsAvailable(env));
+}
 function checkoutRowView(row:PinAIMonthlyMembership|null){return row?{state:row.state,canCancel:!!row.stripeSubscriptionId&&row.state!=="CANCELED",cancelAtPeriodEnd:row.cancelAtPeriodEnd,paidThrough:row.paidThrough,revision:row.revision}:null;}
 export async function getMonthlyPinAISettings(db:Db,env:Env,actor:Actor,propertyId:string){return db.$transaction(async tx=>{
  const row=await scopedProperty(tx,actor,propertyId);const membership=await tx.pinAIMonthlyMembership.findUnique({where:{propertyId:row.id}});
@@ -56,7 +60,7 @@ export async function beginMonthlyPinAICheckout(db:Db,env:Env,actor:Actor,proper
    }
    if(prior.stripeSubscriptionId||prior.state!=="CHECKOUT_PENDING")return bad(409,"PIN_AI_MONTHLY_MEMBERSHIP_EXISTS");
    if(+now-+prior.acceptedAt>=23*3600_000)return bad(409,"PIN_AI_MONTHLY_CHECKOUT_RECONCILIATION_REQUIRED");
-   if(prior.consentPropertyRevision!==input.revision||prior.consentOrganizationRevision!==input.organizationRevision)return bad(409,"PIN_AI_ACTIVATION_CONFLICT");
+   if(prior.consentPropertyRevision!==input.revision||!organizationConsentStillValid(prior.consentOrganizationRevision,row.organization,env))return bad(409,"PIN_AI_ACTIVATION_CONFLICT");
    return prior;
   }
   return tx.pinAIMonthlyMembership.create({data:{organizationId:actor.orgId,propertyId:row.id,termsVersion:PIN_AI_MONTHLY_TERMS.version,acceptedAt:now,acceptedBy:actor.id,consentPropertyRevision:input.revision,consentOrganizationRevision:input.organizationRevision,stripeCustomerId:base.stripeCustomerId,stripePriceId:env.STRIPE_PRICE_PIN_AI_PROPERTY_MONTHLY!.trim()}});
@@ -72,7 +76,10 @@ async function applyEnabledProperty(tx:Tx,scope:PinAIMonthlyMembership,env:Env){
  if(!row||row.pinAIFeeExempt)return false;
  if(await lookupPropertyHaasCoverage(tx,{organizationId:scope.organizationId,propertyId:scope.propertyId})!=="NOT_INCLUDED")return false;
  if(row.pinAITermsVersion===PIN_AI_MONTHLY_TERMS.version)return true; // Never toggle on renewal.
- if(row.pinAIRevision!==scope.consentPropertyRevision||row.organization.pinAIRevision!==scope.consentOrganizationRevision)return false;
+ // A first successful property checkout initializes an otherwise unconfigured
+ // organization (0 -> 1, enabled). Other already-consented checkouts for that
+ // organization remain valid; any later revision or explicit disable still fails closed.
+ if(row.pinAIRevision!==scope.consentPropertyRevision||!organizationConsentStillValid(scope.consentOrganizationRevision,row.organization,env))return false;
  if(!row.organization.pinAIEnabled){if(row.organization.pinAIRevision!==0||!pinAIAllOrganizationsAvailable(env))return false;const org=await tx.organization.updateMany({where:{id:scope.organizationId,pinAIRevision:0},data:{pinAIEnabled:true,pinAIRevision:{increment:1}}});if(org.count!==1)throw Error("PIN_AI_ACTIVATION_CONFLICT");}
  const update=await tx.property.updateMany({where:{id:scope.propertyId,organizationId:scope.organizationId,pinAIRevision:scope.consentPropertyRevision},data:{pinAIEnabled:true,pinAIRevision:{increment:1},pinAITermsVersion:PIN_AI_MONTHLY_TERMS.version,pinAITermsAcceptedBy:scope.acceptedBy,pinAITermsAcceptedAt:scope.acceptedAt}});
  if(update.count!==1)throw Error("PIN_AI_ACTIVATION_CONFLICT");return true;
@@ -100,7 +107,10 @@ export async function enableIncludedHaasPinAI(db:Db,env:Env,actor:Actor,property
  return db.$transaction(async tx=>{
   const row=await scopedProperty(tx,actor,propertyId);assertRevision(row,input,env);
   if(await lookupPropertyHaasCoverage(tx,{organizationId:actor.orgId,propertyId:row.id})!=="INCLUDED")return bad(409,"PIN_AI_HAAS_COVERAGE_NOT_CONFIRMED");
-  if(await tx.pinAIMonthlyMembership.findUnique({where:{propertyId:row.id}}))return bad(409,"PIN_AI_MONTHLY_MEMBERSHIP_REVIEW");
+  const monthly=await tx.pinAIMonthlyMembership.findUnique({where:{propertyId:row.id}});
+  // Keep the historical record and Stripe references; only a provider-confirmed
+  // terminal subscription or an expired checkout permits included activation.
+  if(monthly&&(monthly.organizationId!==actor.orgId||!["CANCELED","CHECKOUT_EXPIRED"].includes(monthly.state)))return bad(409,"PIN_AI_MONTHLY_MEMBERSHIP_REVIEW");
   if(!row.organization.pinAIEnabled){const org=await tx.organization.updateMany({where:{id:actor.orgId,pinAIRevision:0},data:{pinAIEnabled:true,pinAIRevision:{increment:1}}});if(org.count!==1)return bad(409,"PIN_AI_ACTIVATION_CONFLICT");}
   const saved=await tx.property.updateMany({where:{id:row.id,organizationId:actor.orgId,pinAIRevision:row.pinAIRevision},data:{pinAIEnabled:true,pinAIRevision:{increment:1},pinAITermsVersion:PIN_AI_HAAS_INCLUDED_TERMS.version,pinAITermsAcceptedBy:actor.id,pinAITermsAcceptedAt:now}});
   if(saved.count!==1)return bad(409,"PIN_AI_ACTIVATION_CONFLICT");return{state:"INCLUDED",enabled:true};
