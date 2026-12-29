@@ -1,3 +1,4 @@
+import {archiveWithMonthlyBillingGuard,PinAIMonthlyBillingOpenError} from "../pin-ai/monthly-membership-lifecycle.js";
 import { capturePublicBookingUrls, notifyPublicBookingChange } from "../services/public-booking-indexnow.service.js";
 import { reconcilePropertyCleanerAccess } from "../services/cleaner-access-property-reconcile.service";
 import { parsePropertyArrivalLocation } from "../services/property-arrival-location.js";
@@ -3299,17 +3300,8 @@ dashboardPropertiesRouter.post(
         });
       }
 
-      const updated = await prisma.property.update({
-        where: { id: property.id },
-        data: {
-          status: "ARCHIVED",
-        },
-        select: {
-          id: true,
-          name: true,
-          status: true,
-        },
-      });
+      const archived = await archiveWithMonthlyBillingGuard(prisma,{organizationId:orgId,propertyId:property.id});
+      const updated = {id:archived.id,name:archived.name,status:archived.status};
 
   return res.json({
   ok: true,
@@ -3318,6 +3310,8 @@ dashboardPropertiesRouter.post(
 }); 
 
     } catch (error: any) {
+      if(error instanceof PinAIMonthlyBillingOpenError)return res.status(409).json({ok:false,error:"Stop Pin AI monthly renewal or cancel its pending payment request before archiving this property. Archive is available after confirmed cancellation."});
+      if(error?.code==="P2034")return res.status(409).json({ok:false,error:"Property billing state changed. Refresh and try again."});
       console.error("POST /api/dashboard/properties/:id/archive error", error);
       return res.status(500).json({
         ok: false,

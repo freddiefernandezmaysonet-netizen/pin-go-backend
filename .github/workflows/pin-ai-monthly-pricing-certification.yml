@@ -1,0 +1,80 @@
+name: Pin AI monthly pricing certification
+on:
+  pull_request:
+    branches:
+      - release/manual-reservation-discount-dec28-9a64437
+      - main
+    paths:
+      - 'src/pin-ai/**'
+      - 'src/routes/public.signup*'
+      - 'src/services/signup-pricing*'
+      - 'src/services/sales-voice-*'
+      - 'src/webhooks/stripe.webhook.ts'
+      - 'prisma/**'
+      - '.github/workflows/pin-ai-monthly-pricing-certification.yml'
+permissions:
+  contents: read
+jobs:
+  pricing-and-entitlements:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pin_ai_monthly_certification
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pin_ai_monthly_certification"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pin_ai_monthly_certification
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Generate Prisma client and apply migration history to disposable PostgreSQL
+        run: |
+          ./node_modules/.bin/prisma generate --schema prisma/schema.prisma
+          ./node_modules/.bin/prisma migrate deploy --schema prisma/schema.prisma
+          ./node_modules/.bin/prisma migrate status --schema prisma/schema.prisma
+      - name: Focused typecheck
+        run: >-
+          ./node_modules/.bin/tsc --noEmit --module preserve --moduleResolution bundler
+          --target es2022 --strict --skipLibCheck --types node
+          src/pin-ai/monthly-membership.webhook.ts src/pin-ai/monthly-membership.service.ts
+          src/pin-ai/monthly-membership.stripe-provider.ts src/pin-ai/monthly-membership.stripe-evidence.ts
+          src/pin-ai/haas-inclusion.policy.ts src/services/signup-pricing.service.ts
+      - name: Certify billing and legacy isolation
+        run: >-
+          node --import tsx --test
+          src/routes/public.signup.pricing.test.ts
+          src/routes/dashboard.pin-ai-activation.routes.test.ts
+          src/pin-ai/monthly-membership-flow.test.ts
+          src/pin-ai/monthly-membership.policy.test.ts
+          src/pin-ai/monthly-membership.stripe-evidence.test.ts
+          src/pin-ai/monthly-membership.stripe-provider.test.ts
+          src/pin-ai/haas-inclusion.policy.test.ts
+          src/pin-ai/property-activation.test.ts
+          src/pin-ai/reservation-fee.test.ts
+          src/pin-ai/property-fee-exemption.test.ts
+          src/pin-ai/hybrid-fee-stripe.provider.test.ts
+          src/services/signup-pricing-v2.test.ts
+          src/services/signup-pricing.service.test.ts
+          src/services/sales-voice-pricing.service.test.ts
+          src/services/sales-voice-addon-pricing.service.test.ts
+          src/services/sales-voice-product-knowledge.service.test.ts
+      - name: Certify transactional payments in local PostgreSQL
+        run: node --import tsx --test src/pin-ai/monthly-membership.database.test.ts
+        env:
+          PIN_AI_MONTHLY_DB_TEST: 'true'

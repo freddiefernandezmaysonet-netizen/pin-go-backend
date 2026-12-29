@@ -173,3 +173,14 @@ test("speaking model receives verified prices directly while the original proact
       },env,async()=>price)(url,request);
     }});
 });
+
+test("monthly and annual v2 catalog is verified independently of legacy prices",async()=>{
+ const v2={...env,PLATFORM_PRICING_V2_ENABLED:"true",STRIPE_PRICE_PLATFORM_BASIC_MONTHLY:"price_basic_month",STRIPE_PRICE_PLATFORM_BASIC_YEARLY:"price_basic_year"};
+ const seen:string[]=[];
+ const result=await readSalesVoicePricing(v2,async id=>{seen.push(id);return {...price,id,unit_amount:id==="price_basic_month"?2999:29990,recurring:{...price.recurring,interval:id==="price_basic_month"?"month":"year"}};});
+ assert.deepEqual(seen,["price_basic_month","price_basic_year"]);assert.match(result.lines[0],/VERIFIED USD 29.99/);assert.match(result.lines[1],/VERIFIED USD 299.90/);
+ const blocked=await readSalesVoicePricing({...v2,STRIPE_PRICE_PLATFORM_BASIC_MONTHLY:undefined},async()=>price);
+ assert.match(blocked.lines[0],/UNAVAILABLE/);
+});
+
+test("new monthly sales quote verifies separate property price and HaaS inclusion; old fee not advertised",async()=>{const v2={...env,PLATFORM_PRICING_V2_ENABLED:"true",STRIPE_PRICE_PLATFORM_BASIC_MONTHLY:"price_monthly_new",STRIPE_PRICE_PIN_AI_PROPERTY_MONTHLY:"price_ai",PIN_AI_MONTHLY_MEMBERSHIP_NEW_CHECKOUT_ENABLED:"true",PIN_AI_HAAS_INCLUDED_ENABLED:"true"};const snap=await readSalesVoicePricing(v2,async id=>({...price,id,unit_amount:id==="price_ai"?1000:2999}));const text=renderSalesVoicePricing(snap);assert.match(text,/VERIFIED USD 10.00 por mes \/ per month por propiedad activada/);assert.match(text,/Pin AI incluido \/ included/);assert.doesNotMatch(text,/VERIFIED USD 1.00 por reserva/);const bad=await readSalesVoicePricing(v2,async id=>({...price,id,unit_amount:id==="price_ai"?100:2999}));assert.match(renderSalesVoicePricing(bad),/Monthly Pin AI: UNAVAILABLE/);});

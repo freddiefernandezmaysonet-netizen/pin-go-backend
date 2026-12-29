@@ -26,6 +26,18 @@ test('signup checkout charges each package once monthly and retains model/term t
   const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform',locks:2})});assert.equal(response.status,200);assert.deepEqual(session.line_items,[{price:expectedId,quantity:2}]);
   expectedId='price_platform_yearly';expectedAmount=39990;expectedInterval='year';process.env.STRIPE_PRICE_PLATFORM_YEARLY=expectedId;
   const annual=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform',billingInterval:'yearly',locks:2})});assert.equal(annual.status,200);assert.deepEqual(session.line_items,[{price:expectedId,quantity:2}]);assert.equal(pending.stripePriceId,expectedId);assert.deepEqual(session.automatic_tax,{enabled:true});
+  pending=null;session=null;const premature=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform',platformCatalogVersion:'basic-monthly-v2'})});assert.equal(premature.status,409);assert.equal(pending,null);assert.equal(session,null);
+  process.env.PLATFORM_PRICING_V2_ENABLED='true';
+  const stale=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform'})});assert.equal(stale.status,409);assert.equal(pending,null);assert.equal(session,null);
+  expectedId='price_basic_monthly';expectedAmount=2999;expectedInterval='month';process.env.STRIPE_PRICE_PLATFORM_BASIC_MONTHLY=expectedId;
+  const monthlyV2=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform',platformCatalogVersion:'basic-monthly-v2',locks:2})});assert.equal(monthlyV2.status,200);assert.deepEqual(session.line_items,[{price:expectedId,quantity:2}]);
+  expectedId='price_basic_yearly';expectedAmount=29990;expectedInterval='year';process.env.STRIPE_PRICE_PLATFORM_BASIC_YEARLY=expectedId;
+  const annualV2=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform',platformCatalogVersion:'basic-monthly-v2',billingInterval:'yearly',locks:2})});assert.equal(annualV2.status,200);assert.deepEqual(session.line_items,[{price:expectedId,quantity:2}]);
+  delete process.env.STRIPE_PRICE_PLATFORM_BASIC_YEARLY;pending=null;session=null;
+  const missingV2=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform',platformCatalogVersion:'basic-monthly-v2',billingInterval:'yearly'})});assert.equal(missingV2.status,500);assert.equal(pending,null);assert.equal(session,null);
+  expectedId='price_basic_monthly';expectedAmount=3999;expectedInterval='month';pending=null;
+  const wrongV2=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,plan:'platform',platformCatalogVersion:'basic-monthly-v2'})});assert.notEqual(wrongV2.status,200);assert.equal(pending,null);
+  delete process.env.PLATFORM_PRICING_V2_ENABLED;
   pending=null;const invalid=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base,haasSelection:{plan:'haas',lock:'pro',termMonths:6}})});assert.equal(invalid.status,400);assert.equal(pending,null);
  }finally{Object.assign(db.dashboardUser,{findUnique:original.find});Object.assign(db.pendingSignup,{create:original.create,update:original.update});Object.assign(stripe.customers,{create:original.customer});Object.assign(stripe.checkout.sessions,{create:original.session});Object.assign(stripe.prices,{retrieve:original.price});await new Promise<void>(r=>server.close(()=>r()));await db.$disconnect();}
 });

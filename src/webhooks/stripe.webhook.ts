@@ -1,4 +1,9 @@
-import { haasPriceIds } from "../services/signup-pricing.service.js";
+import {stopMonthlyForTerminatedBase,baseRequiresMonthlyPinAIStop} from "../pin-ai/monthly-membership.service.js";
+import {createMonthlyPinAIProvider} from "../pin-ai/monthly-membership.stripe-provider.js";
+import {monthlyStripeLiveMode} from "../pin-ai/monthly-membership.webhook.js";
+import {handleMonthlyPinAIStripeEvent} from "../pin-ai/monthly-membership.webhook.js";
+import { assertBaseMembershipSubscription } from "../pin-ai/monthly-membership.policy.js";
+import { haasPriceIds, platformPriceIds } from "../services/signup-pricing.service.js";
 import { recordHaasPayment } from "../services/haas-admin.service.js";
 import { persistSubscriptionWithGrace } from "../services/subscription-grace.service.js";
 import type { Express, Request, Response } from "express";
@@ -118,7 +123,9 @@ export function registerStripeWebhook(app: Express) {
           "checkout.session.completed","checkout.session.async_payment_succeeded",
           "checkout.session.async_payment_failed","checkout.session.expired"
         ].includes(event.type) && object.metadata?.flow==="manual_reservation_payment";
-        if(isManualReductionRefundEvent(event)){
+        if(await handleMonthlyPinAIStripeEvent(prisma,stripe,event,process.env)){
+          // Dedicated monthly add-on events never update the base membership.
+        }else if(isManualReductionRefundEvent(event)){
           await handleVerifiedManualReductionRefundEvent(prisma,stripe,event,manualStripeLiveMode());
         }else if(isManualRefundEvent(event)){
           await handleVerifiedManualRefundEvent(prisma,stripe,event,manualStripeLiveMode());
@@ -556,6 +563,8 @@ async function safeSyncBySubscriptionId(
   const fullSub = await stripe.subscriptions.retrieve(subscriptionId, {
     expand: ["items.data.price"],
   });
+  // Until the independent add-on handler is installed, fail closed before any membership/grace write.
+  assertBaseMembershipSubscription(fullSub);
 
   const lockPriceId = String(process.env.STRIPE_PRICE_LOCK_MONTHLY ?? "").trim();
   const smartPriceId = String(process.env.STRIPE_PRICE_SMART_PROPERTY ?? "").trim();
@@ -651,7 +660,7 @@ async function safeSyncBySubscriptionId(
 const items = fullSub.items.data;
 
 const lockItem =
-  items.find((i) => i.price?.id === lockPriceId || i.price?.id === process.env.STRIPE_PRICE_PLATFORM_MONTHLY || i.price?.id === process.env.STRIPE_PRICE_PLATFORM_YEARLY) ?? null;
+  items.find((i) => i.price?.id === lockPriceId || platformPriceIds().includes(i.price?.id)) ?? null;
 
 const smartItem =
   smartPriceId
@@ -760,6 +769,12 @@ for (const item of items) {
         : null,
     },
   }, context.observedAt);
+
+  if(process.env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED==="true"&&existing?.stripeSubscriptionId===fullSub.id&&existing.stripeCustomerId===String(fullSub.customer)&&baseRequiresMonthlyPinAIStop(status)){
+    const live=monthlyStripeLiveMode(process.env);
+    if(fullSub.livemode!==live)throw Error("PIN_AI_MONTHLY_BASE_MODE_MISMATCH");
+    await stopMonthlyForTerminatedBase(prisma,process.env,{organizationId,stripeCustomerId:String(fullSub.customer),stripeSubscriptionId:fullSub.id},createMonthlyPinAIProvider(stripe,process.env,live),live);
+  }
 
   console.log("✅ Stripe subscription synced", {
     source: context?.source ?? "unknown",
