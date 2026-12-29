@@ -14,6 +14,9 @@ on:
       - "src/routes/message-delivery.webhooks.capture.test.ts"
       - "src/routes/message-delivery.webhooks.canary.db.test.ts"
       - "src/services/guest-journey-canary-receipt-scope.ts"
+      - "src/services/guest-journey-direct-precheckin*"
+      - "src/services/guest-journey-precheckin-materialization.service.ts"
+      - "tsconfig.direct-precheckin-draft.json"
       - "src/services/guest-journey-canary-twilio-receipt-lookup*"
       - "src/services/guest-journey-canary-resend-test-mode*"
       - "src/services/scoped-receipt.db.test.ts"
@@ -140,3 +143,9 @@ jobs:
         run: node --import tsx --test src/services/guest-journey-canary-twilio-receipt-lookup.db.test.ts
       - name: Verify separate Resend QA sender and exact synthetic recipient
         run: node --import tsx --test src/services/guest-journey-canary-resend-test-mode.test.ts
+      - name: Certify ordinary scoped Direct Booking first-send and durable provider recovery
+        run: node --import tsx --test src/services/guest-journey-direct-precheckin.db.test.ts
+      - name: Type-check scoped Direct Booking first-send
+        run: npx tsc --noEmit -p tsconfig.direct-precheckin-draft.json
+      - name: Preserve legacy pre-check-in behavior
+        run: node --import tsx --test src/services/preCheckinSms.late-consent.test.js src/services/precheckin-email-fallback.contract.test.ts

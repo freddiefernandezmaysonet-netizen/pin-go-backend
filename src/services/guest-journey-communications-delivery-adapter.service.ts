@@ -1,3 +1,4 @@
+import { DIRECT_PRECHECKIN_REASON, configuredDirectPrecheckinScope } from "./guest-journey-direct-precheckin-scope";
 import { resolveCanaryResendTestMode } from "./guest-journey-canary-resend-test-mode.js";
 import { deliveryAccountBindingEnabled, readDeliveryAccountKey } from "./message-delivery-account-binding.service";
 import { resolvePrecheckinDirectBookingUrl } from "./precheckin-direct-booking-link.service.js";
@@ -47,6 +48,7 @@ type DeliveryDependencies = {
     organizationId: string;
     propertyId: string;
     canaryScope?: CanaryReceiptScope;
+    directScope?: CanaryReceiptScope;
   }) => Promise<unknown>;
 };
 
@@ -111,6 +113,7 @@ async function sendEmailWithoutAccountEnvelope(input: {
   organizationId: string;
   propertyId: string;
   canaryScope?: CanaryReceiptScope;
+    directScope?: CanaryReceiptScope;
 }): Promise<unknown> {
   const payload = { ...input.retryPayload, to: input.to } as any;
 
@@ -164,6 +167,7 @@ async function sendEmailWithoutAccountEnvelope(input: {
       return sendGuestPreCheckinEmail({
         ...(configuredCanaryScope(process.env, "email", input.canaryScope, input.to)
           ? { canaryMessageLogId: input.canaryScope!.messageLogId } : {}),
+        ...(configuredDirectPrecheckinScope(process.env,input.directScope) ? {directPrecheckinMessageLogId:input.directScope!.messageLogId} : {}),
         directBookingUrl: await resolvePrecheckinDirectBookingUrl(input.prisma, input.reservationId),
         arrivalLocation: formatPropertyArrivalLocation(arrivalProperty ?? {}, clean(payload.preferredLanguage)),
         to: input.to,
@@ -258,6 +262,7 @@ async function sendEmailWithoutAccountEnvelope(input: {
 
 async function defaultSendEmail(input: Parameters<typeof sendEmailWithoutAccountEnvelope>[0]): Promise<unknown> {
   let accountKey: string | null;
+  if (input.directScope && (!configuredDirectPrecheckinScope(process.env,input.directScope) || !getResendDeliveryAccountKey())) throw Error("DIRECT_PRECHECKIN_RESEND_ACCOUNT_REQUIRED");
   if (input.canaryScope && process.env.GUEST_JOURNEY_CANARY_RESEND_TEST_MODE === "1") {
     if (input.type !== "PRECHECKIN" || !configuredCanaryScope(process.env, "email", input.canaryScope, input.to))
       throw Error("APMS_RESEND_QA_SCOPE_REQUIRED");
@@ -290,7 +295,7 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
     providerTimeoutMs?: number;
     // Isolated first-send certification opts into delivery evidence and legacy
     // pre-check-in eligibility. Production composition does not enable this yet.
-    firstSendContract?: "PRECHECKIN_DELIVERY_V1";
+    firstSendContract?: "PRECHECKIN_DELIVERY_V1" | "PRECHECKIN_DIRECT_DELIVERY_V1";
   } = {},
   dependencies: DeliveryDependencies = DEFAULT_DEPENDENCIES
 ): Promise<CommunicationDeliveryAdapterResult> {
@@ -303,7 +308,8 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
 
   const bindAccount = deliveryAccountBindingEnabled();
   const now = new Date(options.now ?? new Date());
-  const firstSend = options.firstSendContract === "PRECHECKIN_DELIVERY_V1";
+  const directFirst = options.firstSendContract === "PRECHECKIN_DIRECT_DELIVERY_V1";
+  const firstSend = directFirst || options.firstSendContract === "PRECHECKIN_DELIVERY_V1";
   if (Number.isNaN(now.getTime())) {
     throw new Error("GUEST_JOURNEY_COMMUNICATIONS_ADAPTER_NOW_INVALID");
   }
@@ -392,7 +398,19 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
       errorCode: reason, errorDetail: "First-send completion requires current eligibility and a correlated delivery receipt; no blind replay.",
     },
   });
-  if (firstSend && dependencies === DEFAULT_DEPENDENCIES) {
+  const directScope = directFirst ? {messageLogId, organizationId:claim.organizationId, propertyId:claim.propertyId, reservationId:claim.reservationId} : undefined;
+  if (directFirst && (!configuredDirectPrecheckinScope(process.env, directScope) || !bindAccount)) {
+    return pendingReceipt(0,"COMMUNICATION_DIRECT_FIRST_SEND_OUTSIDE_SCOPE");
+  }
+  if (directFirst) {
+    const intent = await prisma.guestJourneyCoordinationIntent.findFirst({where:{id:claim.intentId,reservationId:claim.reservationId,
+      reasonCode:DIRECT_PRECHECKIN_REASON,status:"CLAIMED",leaseToken:claim.leaseToken},select:{id:true}});
+    const owned = await prisma.messageDispatchLog.findFirst({where:{reservationId:claim.reservationId,type:"PRECHECKIN",channel:requestedChannel,status:"E7_OWNED"},select:{id:true}});
+    if (!intent || !owned) return pendingReceipt(0,"COMMUNICATION_DIRECT_FIRST_SEND_OWNERSHIP_MISSING");
+    if (hashEvidence({id:message.id,body:message.body,checkIn:reservation.checkIn,checkOut:reservation.checkOut}) !== claim.inputEvidenceFingerprint)
+      return pendingReceipt(0,"COMMUNICATION_DIRECT_FIRST_SEND_DATES_CHANGED");
+  }
+  if (firstSend && !directFirst && dependencies === DEFAULT_DEPENDENCIES) {
     const approvedRecipient = requestedChannel === "sms"
       ? process.env.GUEST_JOURNEY_CANARY_SMS
       : process.env.GUEST_JOURNEY_CANARY_EMAIL;
@@ -404,7 +422,7 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
     }
   }
   if (firstSend) {
-    const blocked = firstPrecheckinBlockReason(reservation, requestedChannel as "email" | "sms", now, dependencies === DEFAULT_DEPENDENCIES);
+    const blocked = firstPrecheckinBlockReason(reservation, requestedChannel as "email" | "sms", now, !directFirst && dependencies === DEFAULT_DEPENDENCIES);
     if (blocked) return pendingReceipt(0, `COMMUNICATION_FIRST_SEND_${blocked}`);
   }
 
@@ -601,7 +619,7 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
     throw new Error("COMMUNICATION_CANARY_CHANGED_BEFORE_SEND");
   }
   if (firstSend) {
-    const blocked = firstPrecheckinBlockReason(currentReservation, requestedChannel as "email" | "sms", now, dependencies === DEFAULT_DEPENDENCIES);
+    const blocked = firstPrecheckinBlockReason(currentReservation, requestedChannel as "email" | "sms", now, !directFirst && dependencies === DEFAULT_DEPENDENCIES);
     if (blocked) {
       const restored = await prisma.messageLog.updateMany({ where: { id: message.id, status: "E7_SENDING" },
         data: { status: "APMS_PENDING", error: `COMMUNICATION_FIRST_SEND_${blocked}` } });
@@ -709,10 +727,10 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
   let timedOut = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    const canaryScope = firstSend ? {messageLogId: message.id, organizationId: claim.organizationId,
+    const canaryScope = firstSend && !directFirst ? {messageLogId: message.id, organizationId: claim.organizationId,
       propertyId: claim.propertyId, reservationId: claim.reservationId} : undefined;
     const providerPromise = requestedChannel === "sms"
-      ? dependencies.sendSms(message.to, smsBody, canaryScope)
+      ? dependencies.sendSms(message.to, smsBody, canaryScope, directScope)
       : dependencies.sendEmail({
           prisma,
           type: requestedType,
@@ -722,6 +740,7 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
           organizationId: claim.organizationId,
           propertyId: claim.propertyId,
           ...(canaryScope ? {canaryScope} : {}),
+          ...(directScope ? {directScope} : {}),
         });
     // A late acknowledgement is acceptance evidence, never proof of delivery.
     // Keep the send fence until receipt reconciliation can establish the result.
@@ -757,12 +776,12 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
     await prisma.messageLog.updateMany({
       where: { id: message.id, status: "E7_SENDING" },
       data: {
-        status: detail === "COMMUNICATION_PROVIDER_TIMEOUT" ? "E7_SENDING" : "FAILED",
+        status: directFirst || detail === "COMMUNICATION_PROVIDER_TIMEOUT" ? "E7_SENDING" : "FAILED",
         retryCount: { increment: 1 },
         error: detail,
       },
     });
-    if (detail === "COMMUNICATION_PROVIDER_TIMEOUT") {
+    if (directFirst || detail === "COMMUNICATION_PROVIDER_TIMEOUT") {
       return {
         providerCalls: 1,
         completion: {

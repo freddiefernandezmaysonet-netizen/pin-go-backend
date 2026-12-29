@@ -1,3 +1,5 @@
+import { ensureGuestJourneyForConfirmedReservation } from "./guest-journey.service";
+import { DIRECT_PRECHECKIN_REASON, directPrecheckinOwnsReservation, directPrecheckinScope } from "./guest-journey-direct-precheckin-scope";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { firstPrecheckinBlockReason } from "./guest-journey-communications-precheckin.policy";
@@ -14,6 +16,7 @@ export async function materializeScopedPrecheckin(
   db: PrismaClient, scope: {organizationId: string; propertyId: string}, reservationId: string, now: Date,
   dependencies = {persistAudit: persistAuditEntry},
   canary?: {email: string; sms: string},
+  directOwnership = false,
 ) {
   return db.$transaction(async tx => {
     const lock = `GUEST_JOURNEY_COORDINATION:${reservationId}`;
@@ -21,7 +24,14 @@ export async function materializeScopedPrecheckin(
     const r = await tx.reservation.findFirstOrThrow({ where: {
       id: reservationId, propertyId: scope.propertyId, property: { organizationId: scope.organizationId },
     }, include: { property: true, guestJourney: true, messageDispatchLogs: { where: { type: "PRECHECKIN" } } } });
-    if (!r.guestJourney) throw Error("FIRST_SEND_JOURNEY_MISSING");
+    if (directOwnership && (canary || !directPrecheckinOwnsReservation(directPrecheckinScope(process.env), r))) throw Error("DIRECT_PRECHECKIN_SCOPE_INVALID");
+    let journeyId = r.guestJourney?.id;
+    if (!journeyId && directOwnership) {
+      const eligibility = (["email","sms"] as const).map(channel=>({channel,action:firstPrecheckinBlockReason(r,channel,now,false)}));
+      if (eligibility.every(x=>x.action)) return eligibility.map(x=>({channel:x.channel,action:x.action!}));
+      journeyId=(await ensureGuestJourneyForConfirmedReservation(tx,reservationId)).journeyId;
+    }
+    if (!journeyId) throw Error("FIRST_SEND_JOURNEY_MISSING");
     const previous = await tx.messageLog.findMany({ where: { ...scope, reservationId, communicationType: "PRECHECKIN" },
       select: { id: true, channel: true, status: true } });
     const decisions: Array<{ channel: string; action: string; messageLogId?: string }> = [];
@@ -57,17 +67,17 @@ export async function materializeScopedPrecheckin(
       await tx.messageLog.create({ data: { id, ...scope, reservationId, channel,
         to: channel === "email" ? r.guestEmail!.trim() : r.guestPhone!.trim(), body,
         provider: channel === "email" ? "resend" : "twilio", communicationType: "PRECHECKIN", status: "APMS_PENDING" } });
-      if (canary) await tx.messageDispatchLog.create({ data: {
+      if (canary || directOwnership) await tx.messageDispatchLog.create({ data: {
         reservationId, type: "PRECHECKIN", channel, status: "E7_OWNED",
       } });
       const identity = {
         reservationId, intentType: "REQUEST_COMMUNICATION" as const, targetEngine: "COMMUNICATIONS" as const,
-        reasonCode: canary ? "PRECHECKIN_CANARY_FIRST_SEND" : "PRECHECKIN_FIRST_SEND_REQUIRED", expectedOutcomeCode: "COMMUNICATION_DELIVERY_FINAL",
+        reasonCode: canary ? "PRECHECKIN_CANARY_FIRST_SEND" : directOwnership ? DIRECT_PRECHECKIN_REASON : "PRECHECKIN_FIRST_SEND_REQUIRED", expectedOutcomeCode: "COMMUNICATION_DELIVERY_FINAL",
         evidenceFingerprint: digest({ id, body, checkIn: r.checkIn, checkOut: r.checkOut }),
         payload: { messageLogId: id, communicationType: "PRECHECKIN", channel },
       };
       const intent = await tx.guestJourneyCoordinationIntent.create({ data: {
-        ...identity, intentKey: buildGuestJourneyCoordinationIntentKey(identity), journeyId: r.guestJourney.id,
+        ...identity, intentKey: buildGuestJourneyCoordinationIntentKey(identity), journeyId,
         payload: normalizeGuestJourneyCoordinationPayload(identity.intentType, identity.payload)!, nextActionAt: now,
       } });
       await dependencies.persistAudit(tx, {

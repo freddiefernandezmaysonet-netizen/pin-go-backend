@@ -237,7 +237,7 @@ export async function sendPreCheckinEmail(
       reservationId,
       type: "PRECHECKIN",
       channel: "email",
-      status: { in: ["SENT", "E7_OWNED"] },
+      status: { in: ["SENT", "E7_OWNED", "LEGACY_IN_FLIGHT"] },
     },
   });
 
@@ -331,6 +331,7 @@ export async function sendPreCheckinEmail(
         r.preferredLanguage,
     });
 
+  if (process.env.GUEST_JOURNEY_DIRECT_PRECHECKIN_RECEIPTS_ENABLED === "1" && !await (await import("./guest-journey-direct-precheckin-legacy-fence.service.js")).reserveLegacyDirectPrecheckin(prisma,reservationId,"email")) return {ok:true,skipped:true,status:"E7_OWNED" as const};
   return sendLoggedEmail({
     prisma,
     type: "PRECHECKIN",
@@ -401,7 +402,7 @@ export async function sendPreCheckinSms(
         reservationId,
         type: "PRECHECKIN",
         channel: "sms",
-        status: { in: ["SENT", "E7_OWNED"] },
+        status: { in: ["SENT", "E7_OWNED", "LEGACY_IN_FLIGHT"] },
       },
     });
 
@@ -510,6 +511,7 @@ export async function sendPreCheckinSms(
     });
     retryBody = body;
 
+    if (process.env.GUEST_JOURNEY_DIRECT_PRECHECKIN_RECEIPTS_ENABLED === "1" && !await (await import("./guest-journey-direct-precheckin-legacy-fence.service.js")).reserveLegacyDirectPrecheckin(prisma,reservationId,"sms")) return {ok:true,skipped:true};
     const sent = await sendSms(r.guestPhone, body);
 
     await prisma.messageLog.create({
