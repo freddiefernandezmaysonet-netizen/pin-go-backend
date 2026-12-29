@@ -1,3 +1,4 @@
+import {legacyPinAIFeeAllowedByHaas} from "./haas-inclusion.policy.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { PIN_AI_BILLING_TERMS } from "./billing-terms.js";
 import { guestPinAIAvailability } from "./guest/guest-availability.js";
@@ -35,6 +36,7 @@ export async function recordPinAIReservationFeeInTransaction(tx: Prisma.Transact
     p.organization.pinAIRevision === 0 || p.pinAITermsVersion !== PIN_AI_BILLING_TERMS.version ||
     !p.pinAITermsAcceptedAt || !p.pinAITermsAcceptedBy || p.pinAITermsAcceptedAt > now ||
     !p.organization.stripeConnectAccountId) return "NOT_ELIGIBLE";
+  if (!await legacyPinAIFeeAllowedByHaas(tx,env,scope))return "EXEMPT";
   const result = await tx.pinAIReservationFee.createMany({ skipDuplicates: true, data: [{
     ...scope, amountCents: PIN_AI_BILLING_TERMS.amountCents, currency: PIN_AI_BILLING_TERMS.currency,
     termsVersion: PIN_AI_BILLING_TERMS.version, acceptedBy: p.pinAITermsAcceptedBy, acceptedAt: p.pinAITermsAcceptedAt,

@@ -3,7 +3,7 @@ import type { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { PrismaClient, PendingSignupStatus } from "@prisma/client";
 import stripe from "../billing/stripe";
-import { resolveHaasPrice, assertMonthlyPrice } from "../services/signup-pricing.service.js";
+import { resolveHaasPrice, assertMonthlyPrice, resolvePlatformPrice } from "../services/signup-pricing.service.js";
 import { buildAuthCookie, signAuthToken } from "../lib/auth";
 import { validatePasswordPolicy } from "../lib/passwordPolicy";
 
@@ -66,6 +66,7 @@ type SignupCheckoutBody = {
   phone?: string;
   locks?: number;
   billingInterval?: BillingInterval;
+  platformCatalogVersion?: string;
   contractOption?: ContractOption;
 
   haasSelection?: {
@@ -147,8 +148,14 @@ const smartHaasPriceId =
       ? STRIPE_PRICE_HAAS_SMART_2_MONTHLY
       : "";
     
+    const platformPrice = resolvePlatformPrice(billingInterval);
+    // Never open Checkout with a different amount from the version displayed by the client.
+    const currentCatalogVersion = process.env.PLATFORM_PRICING_V2_ENABLED === "true" ? "basic-monthly-v2" : "legacy";
+    if (isPlatformCheckout && (body.platformCatalogVersion ?? "legacy") !== currentCatalogVersion) {
+      return res.status(409).json({ok:false,error:"PLATFORM_PRICING_CHANGED"});
+    }
     const PRICE_ID =
-      isPlatformCheckout ? (process.env[billingInterval === "yearly" ? "STRIPE_PRICE_PLATFORM_YEARLY" : "STRIPE_PRICE_PLATFORM_MONTHLY"] ?? "") : selectedPrice ? selectedPrice.priceId : isHaasCheckout
+      isPlatformCheckout ? platformPrice.priceId : selectedPrice ? selectedPrice.priceId : isHaasCheckout
         ? lockHaasPriceId
         : contractOption === "contract_24_lock"
           ? STRIPE_PRICE_CONTRACT_24_LOCK
@@ -230,7 +237,7 @@ const saasVolumeCouponId =
     }
 
     if (selectedPrice || isPlatformCheckout) {
-      assertMonthlyPrice(await stripe.prices.retrieve(PRICE_ID), selectedPrice?.amount ?? (billingInterval === "yearly" ? 39990 : 3999), billingInterval === "yearly" ? "year" : "month");
+      assertMonthlyPrice(await stripe.prices.retrieve(PRICE_ID), selectedPrice?.amount ?? platformPrice.amount, billingInterval === "yearly" ? "year" : "month");
     }
 
     const existingUser = await prisma.dashboardUser.findUnique({

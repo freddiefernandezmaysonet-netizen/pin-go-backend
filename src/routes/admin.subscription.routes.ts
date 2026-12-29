@@ -1,5 +1,7 @@
+import { assertBaseMembershipSubscription, isPinAIMonthlySubscription } from "../pin-ai/monthly-membership.policy.js";
 import { Router } from "express";
 import { PrismaClient, SubscriptionStatus } from "@prisma/client";
+import { platformPriceIds } from "../services/signup-pricing.service.js";
 import stripe from "../billing/stripe"; // tu instancia ya configurada
 
 const router = Router();
@@ -85,10 +87,11 @@ router.post("/subscription/sync", async (req, res) => {
          limit: 10,
        });
 
+       const baseSubscriptions = subs.data.filter(s=>!isPinAIMonthlySubscription(s));
        const preferred =
-         subs.data.find((s) => s.status === "active") ??
-         subs.data.find((s) => s.status === "trialing") ??
-         subs.data[0];
+         baseSubscriptions.find((s) => s.status === "active") ??
+         baseSubscriptions.find((s) => s.status === "trialing") ??
+         baseSubscriptions[0];
 
       subId = preferred?.id ?? null;
     }
@@ -104,6 +107,7 @@ router.post("/subscription/sync", async (req, res) => {
     const fullSub = await stripe.subscriptions.retrieve(subId, {
       expand: ["items.data.price"],
     });
+    assertBaseMembershipSubscription(fullSub);
 
     // 3) Resolver orgId (preferimos metadata)
     let orgId =
@@ -131,9 +135,7 @@ router.post("/subscription/sync", async (req, res) => {
     const items = fullSub.items?.data ?? [];
 
     const item =
-      (lockPriceId
-        ? items.find((i: any) => i?.price?.id === lockPriceId)
-        : null) ?? items[0];
+      items.find((i: any) => i?.price?.id === lockPriceId || platformPriceIds().includes(i?.price?.id)) ?? items[0];
 
     const quantity = Number(item?.quantity ?? 0);
 

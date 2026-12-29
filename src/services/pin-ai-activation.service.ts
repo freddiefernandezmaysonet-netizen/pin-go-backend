@@ -1,3 +1,5 @@
+import {PIN_AI_MONTHLY_TERMS} from "../pin-ai/monthly-membership.policy.js";
+import {PIN_AI_HAAS_INCLUDED_TERMS} from "../pin-ai/haas-inclusion.policy.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { propertyActivationEnabled, commercialIncidentRuntimeReady, type ActivationEnvironment } from "../pin-ai/property-activation.js";
 import { PIN_AI_BILLING_TERMS, pinAIBillingTerms, pinAIHybridBillingAllows } from "../pin-ai/billing-terms.js";
@@ -85,7 +87,8 @@ export async function getPinAIFeeOverview(db: PrismaClient, actor: Actor, env: A
         reservation: { select: { reservationNumber: true } }, property: { select: { name: true } } } });
     const serviceReviews = await tx.pinAIServiceEnrollment.count({ where: { organizationId: actor.orgId,
       status: "NEEDS_REVIEW", reservation: { pinAIReservationFee: null } } });
-    return { currency: "USD", billingTerms: pinAIBillingTerms(env), serviceReviews, totals: totals.map(r => ({ status: r.billingStatus, count: r._count._all, amountCents: r.billingStatus === "REVERSED" ? 0 : r._sum.amountCents ?? 0 })),
+    const monthly=env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED==="true"?await tx.pinAIMonthlyMembership.findMany({where:{organizationId:actor.orgId},select:{propertyId:true,state:true,cancelAtPeriodEnd:true,paidThrough:true,property:{select:{name:true}}},orderBy:{propertyId:"asc"}}):undefined;
+    return { ...(monthly?{monthly:monthly.map(m=>({propertyId:m.propertyId,propertyName:m.property.name,state:m.state,amountCents:1000,cancelAtPeriodEnd:m.cancelAtPeriodEnd,paidThrough:m.paidThrough}))}:{}), currency: "USD", billingTerms: pinAIBillingTerms(env), serviceReviews, totals: totals.map(r => ({ status: r.billingStatus, count: r._count._all, amountCents: r.billingStatus === "REVERSED" ? 0 : r._sum.amountCents ?? 0 })),
       recent: recent.map(r => ({ reservationId: r.reservationId, reservationNumber: r.reservation.reservationNumber,
         propertyName: r.property.name, amountCents: r.billingStatus === "REVERSED" ? 0 : r.amountCents, status: r.billingStatus, recordedAt: r.recordedAt })) };
   });
@@ -122,6 +125,8 @@ export async function setPinAIProperty(db: PrismaClient, env: ActivationEnvironm
       await authorize(tx, actor);
       const row = await tx.property.findFirst({ where: { id: propertyId, organizationId: actor.orgId, status: "ACTIVE" }, select: propertySelect });
       if (!row) return reject(404, "PROPERTY_NOT_FOUND");
+      if (row.pinAITermsVersion===PIN_AI_MONTHLY_TERMS.version || row.pinAITermsVersion===PIN_AI_HAAS_INCLUDED_TERMS.version ||
+        (env.PIN_AI_MONTHLY_MEMBERSHIP_NEW_CHECKOUT_ENABLED==="true"&&!row.pinAIFeeExempt&&!row.pinAIEnabled))reject(409,"PIN_AI_MONTHLY_ACTIVATION_REQUIRED");
       if (!hasCurrentAcceptance(row, env) && !input.acceptsCurrentTerms) reject(428, "PIN_AI_BILLING_TERMS_REQUIRED");
       if (row.organization.pinAIRevision !== input.orgRevision || row.pinAIRevision !== input.revision) reject(409, "PIN_AI_ACTIVATION_CONFLICT");
       if (!organizationAvailable(row, env)) reject(403, "PIN_AI_ORGANIZATION_NOT_ENABLED");
@@ -145,6 +150,7 @@ export async function setPinAIProperty(db: PrismaClient, env: ActivationEnvironm
     await authorize(tx, actor);
     const row = await tx.property.findFirst({ where: { id: propertyId, organizationId: actor.orgId, status: "ACTIVE" }, select: propertySelect });
     if (!row) return reject(404, "PROPERTY_NOT_FOUND");
+    if (row.pinAITermsVersion===PIN_AI_MONTHLY_TERMS.version || (input.enabled&&(row.pinAITermsVersion===PIN_AI_HAAS_INCLUDED_TERMS.version || (env.PIN_AI_MONTHLY_MEMBERSHIP_NEW_CHECKOUT_ENABLED==="true"&&!row.pinAIFeeExempt&&!row.pinAIEnabled))))reject(409,"PIN_AI_MONTHLY_ACTIVATION_REQUIRED");
     if (input.enabled && !hasCurrentAcceptance(row, env) && !input.acceptsCurrentTerms) reject(428, "PIN_AI_BILLING_TERMS_REQUIRED");
     if (row.organization.pinAIRevision !== input.orgRevision || row.pinAIRevision !== input.revision) reject(409, "PIN_AI_ACTIVATION_CONFLICT");
     if (input.enabled && !organizationAvailable(row, env)) reject(403, "PIN_AI_ORGANIZATION_NOT_ENABLED");

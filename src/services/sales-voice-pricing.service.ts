@@ -1,13 +1,11 @@
 import {salesVoiceAnswerBackend,SALES_VOICE_MANAGED_ANSWER_POLICY,SALES_VOICE_CONVERSATION_INSTRUCTIONS} from "./sales-voice-answer-backend.service.js";
 import {salesVoiceAddonPrices} from "./sales-voice-addon-pricing.service.js";
-import {assertMonthlyPrice,haasMonthlyAmounts} from "./signup-pricing.service.js";
+import {assertMonthlyPrice,haasMonthlyAmounts,platformPricingOffers} from "./signup-pricing.service.js";
 import type {ProviderHTTP} from "./sales-voice-live-admission.service.js";
 type Env=Readonly<Record<string,string|undefined>>;
-type Offer=Readonly<{label:string;key:string;amount:number;interval:"month"|"year";term?:number}>;
+type Offer=Readonly<{label:string;key:string;amount:number;interval:"month"|"year";term?:number;unit?:"property"}>;
 export type PriceReader=(id:string)=>Promise<unknown>;
-const offers:readonly Offer[]=[
-  {label:"Plataforma mensual / Monthly platform",key:"STRIPE_PRICE_PLATFORM_MONTHLY",amount:3999,interval:"month"},
-  {label:"Plataforma anual / Annual platform",key:"STRIPE_PRICE_PLATFORM_YEARLY",amount:39990,interval:"year"},
+const haasOffers:readonly Offer[]=[
   ...Object.entries(haasMonthlyAmounts).flatMap(([model,terms])=>([12,24] as const).map(term=>({
     label:"HaaS "+model+" "+term+" meses / months",key:`STRIPE_PRICE_HAAS_${model.toUpperCase()}_${term}_MONTHLY`,
     amount:terms[term],interval:"month" as const,term,
@@ -23,6 +21,8 @@ export async function readSalesVoicePricing(env:Env,read:PriceReader,options:{
   const now=options.now??Date.now,checkedAt=now(),timeoutMs=options.timeoutMs??1250;
   if(!Number.isFinite(checkedAt)||!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>1500)
     throw new Error("INVALID_SALES_PRICING_LIMIT");
+  const monthlyAI=env.PIN_AI_MONTHLY_MEMBERSHIP_NEW_CHECKOUT_ENABLED==="true";
+  const offers: readonly Offer[] = [...platformPricingOffers(env), ...haasOffers,...(monthlyAI?[{label:"Pin AI mensual / Monthly Pin AI",key:"STRIPE_PRICE_PIN_AI_PROPERTY_MONTHLY",amount:1000,interval:"month" as const,unit:"property" as const}]:[])];
   const unavailable=offers.map(o=>o.label+": UNAVAILABLE.");
   const lines=[...unavailable],states:PriceState[]=offers.map(()=>"TIMEOUT");
   if(options.signal?.aborted)return Object.freeze({checkedAt,expiresAt:checkedAt,lines:Object.freeze(unavailable)});
@@ -42,7 +42,7 @@ export async function readSalesVoicePricing(env:Env,read:PriceReader,options:{
       assertMonthlyPrice(price,o.amount,o.interval);
       complete(i,"VERIFIED",o.label+": VERIFIED USD "+(price.unit_amount/100).toFixed(2)
         +(o.interval==="year"?" por año / per year":" por mes / per month")
-        +(o.term?"; 1 cerradura / lock; plazo / term "+o.term+" meses / months":" por cerradura / per lock")
+        +(o.unit==="property"?" por propiedad activada / per enabled property":o.term?"; 1 cerradura / lock; plazo / term "+o.term+" meses / months":" por cerradura / per lock")
         +"; impuestos adicionales / taxes extra.");
     }catch{complete(i,"INVALID");}
   }));
@@ -60,7 +60,7 @@ export async function readSalesVoicePricing(env:Env,read:PriceReader,options:{
   const verified=states.filter(s=>s==="VERIFIED").length;
   try{(options.report??(entry=>console.info("[sales-voice] pricing",entry)))(
     Object.freeze({monthly:states[0],yearly:states[1],verified,unavailable:offers.length-verified}));}catch{/* telemetry never changes call outcome */}
-  return Object.freeze({checkedAt,expiresAt:checkedAt+300000,lines:Object.freeze([...lines]),addonLines:salesVoiceAddonPrices(env)});
+  return Object.freeze({checkedAt,expiresAt:checkedAt+300000,lines:Object.freeze([...lines]),addonLines:salesVoiceAddonPrices(env,monthlyAI&&states.at(-1)==="VERIFIED")});
 }
 export function renderSalesVoicePricing(snapshot:PricingSnapshot):string{
   return [
