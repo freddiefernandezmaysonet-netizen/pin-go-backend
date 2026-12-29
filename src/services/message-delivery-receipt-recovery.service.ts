@@ -6,16 +6,44 @@ const statuses = new Set(["ACCEPTED", "QUEUED", "SENDING", "SENT", "DELIVERY_DEL
   "DELIVERED", "READ", "UNDELIVERED", "FAILED", "BOUNCED", "SUPPRESSED", "COMPLAINED", "CANCELED"]);
 
 // No dispatch dependency: this job only recovers already authenticated evidence.
-export async function recoverDeliveryReceipts(db: PrismaClient, env: NodeJS.ProcessEnv = process.env) {
+type ReceiptCanaryScope = {organizationId: string; propertyId: string; reservationId: string; smsCallbackEnabled: boolean};
+
+export async function recoverDeliveryReceipts(db: PrismaClient, env: NodeJS.ProcessEnv = process.env,
+  canary?: ReceiptCanaryScope) {
   const mode = env.MESSAGE_DELIVERY_RECEIPT_RECOVERY_MODE;
   if (!mode || mode === "OFF") return {examined: 0, processed: 0, providerCalls: 0 as const};
   if (mode !== "APPLY") throw Error("DELIVERY_RECEIPT_RECOVERY_MODE_INVALID");
+  if (canary && (![canary.organizationId, canary.propertyId, canary.reservationId].every(
+    value => typeof value === "string" && value.length > 0 && value.trim() === value
+  ) || typeof canary.smsCallbackEnabled !== "boolean")) throw Error("DELIVERY_RECOVERY_CANARY_SCOPE_INVALID");
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await db.$transaction(async tx => {
+        // Only the exact, still-waiting, test-property pre-check-in intent can
+        // recover its authenticated receipt. Global recovery remains unchanged.
+        const scope = canary ? Prisma.sql`AND EXISTS (
+          SELECT 1 FROM "MessageLog" m
+          JOIN "Reservation" r ON r.id = m."reservationId"
+          JOIN "Property" p ON p.id = r."propertyId"
+          JOIN "GuestJourneyCoordinationIntent" i
+            ON i."reservationId" = r.id AND i.payload->>'messageLogId' = m.id
+          WHERE m."organizationId" = ${canary.organizationId} AND m."propertyId" = ${canary.propertyId}
+            AND r.id = ${canary.reservationId} AND p.id = ${canary.propertyId}
+            AND p."organizationId" = ${canary.organizationId} AND p."isTestProperty" = true
+            AND m."communicationType" = 'PRECHECKIN'
+            AND ((m.channel = 'email' AND m.provider = 'resend') OR
+                 (${canary.smsCallbackEnabled} AND m.channel = 'sms' AND m.provider = 'twilio'))
+            AND m.provider = "MessageDeliveryReceipt".provider
+            AND m."providerAccountKey" = "MessageDeliveryReceipt"."accountKey"
+            AND m."providerMessageId" = "MessageDeliveryReceipt"."providerMessageId"
+            AND i."reasonCode" = 'PRECHECKIN_CANARY_FIRST_SEND'
+            AND i."targetEngine" = 'COMMUNICATIONS' AND i."intentType" = 'REQUEST_COMMUNICATION'
+            AND i.status = 'WAITING_FOR_EVIDENCE'
+            AND i.payload->>'communicationType' = 'PRECHECKIN' AND i.payload->>'channel' = m.channel
+        )` : Prisma.empty;
         const rows = await tx.$queryRaw<MessageDeliveryReceipt[]> `
           SELECT * FROM "MessageDeliveryReceipt"
-          WHERE "processedAt" IS NULL
+          WHERE "processedAt" IS NULL ${scope}
             AND ("lastAttemptAt" IS NULL OR "lastAttemptAt" < NOW() - INTERVAL '30 seconds')
           ORDER BY "lastAttemptAt" NULLS FIRST, "receivedAt", id
           LIMIT 50 FOR UPDATE SKIP LOCKED`;
@@ -31,6 +59,10 @@ export async function recoverDeliveryReceipts(db: PrismaClient, env: NodeJS.Proc
           if (match.state !== "MATCHED") {
             await tx.messageDeliveryReceipt.update({where: {id: receipt.id}, data: {lastOutcome: match.state}});
             continue;
+          }
+          if (canary && (match.organizationId !== canary.organizationId ||
+            match.propertyId !== canary.propertyId || match.reservationId !== canary.reservationId)) {
+            throw Error("DELIVERY_RECOVERY_CANARY_SCOPE_CHANGED");
           }
           const result = await recordMessageDeliveryOutcome(tx as unknown as PrismaClient, {
             provider: receipt.provider as ProviderDeliveryOutcome["provider"],

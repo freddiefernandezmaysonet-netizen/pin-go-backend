@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { recoverDeliveryReceipts } from "./message-delivery-receipt-recovery.service";
 import { materializeScopedPrecheckin } from "./guest-journey-precheckin-materialization.service";
 import { runGuestJourneyCommunicationsOwnerCycle } from "./guest-journey-communications-owner-cycle.service";
 import { reconcileGuestJourneyCommunicationEvidence } from "./guest-journey-communications-recovery.service";
@@ -12,9 +13,19 @@ export async function runPrecheckinCanary(db: PrismaClient, config: GuestJourney
   if (!organizationId || !propertyId || !reservationId || !email || !sms ||
       process.env.MESSAGE_DELIVERY_ACCOUNT_BINDING_ENABLED !== "1") throw Error("PRECHECKIN_CANARY_CONFIGURATION_INVALID");
   const scope = {organizationId, propertyId};
+  const testReservation = await db.reservation.findFirst({where: {
+    id: reservationId, propertyId, property: {organizationId, isTestProperty: true},
+  }, select: {id: true}});
+  if (!testReservation) throw Error("PRECHECKIN_CANARY_TEST_RESERVATION_REQUIRED");
   await materializeScopedPrecheckin(db, scope, reservationId, now, undefined, {email, sms});
   await runGuestJourneyCommunicationsOwnerCycle(db, {...config, enabled: true, organizationIds: [organizationId],
     propertyIds: [propertyId], batchSize: 2}, {now, canaryReservationId: reservationId});
+  // Apply only previously authenticated, correlated receipts from this pilot.
+  // SMS callback recovery requires its existing explicit flag; email is scoped
+  // to this same pilot. Never enable the global receipt recovery worker here.
+  await recoverDeliveryReceipts(db, {MESSAGE_DELIVERY_RECEIPT_RECOVERY_MODE: "APPLY"}, {
+    ...scope, reservationId, smsCallbackEnabled: process.env.GUEST_JOURNEY_CANARY_SMS_CALLBACK_ENABLED === "1",
+  });
   const pending = await db.guestJourneyCoordinationIntent.findMany({where: {
     reservationId, targetEngine: "COMMUNICATIONS", reasonCode: "PRECHECKIN_CANARY_FIRST_SEND", status: "WAITING_FOR_EVIDENCE",
     reservation: {propertyId, property: {organizationId}},
