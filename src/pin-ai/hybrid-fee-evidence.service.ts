@@ -1,3 +1,4 @@
+import {legacyPinAIFeeAllowedByHaas} from "./haas-inclusion.policy.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { PIN_AI_HYBRID_BILLING_TERMS as TERMS, pinAIHybridBillingAllows } from "./billing-terms.js";
 import type { ActivationEnvironment } from "./property-activation.js";
@@ -13,10 +14,11 @@ export function hybridFeeEligible(p: Property, env: ActivationEnvironment, now: 
     !p.pinAIFeeExempt && p.pinAIEnabled && p.organization.pinAIEnabled && p.organization.pinAIRevision > 0 &&
     p.pinAITermsVersion === TERMS.version && !!p.pinAITermsAcceptedBy && !!p.pinAITermsAcceptedAt && p.pinAITermsAcceptedAt <= now;
 }
-export async function directPinAIFeeSnapshot(db: Pick<PrismaClient, "property">, env: ActivationEnvironment,
+export async function directPinAIFeeSnapshot(db: Pick<PrismaClient, "property"|"subscription"|"pendingSignup"|"lock">, env: ActivationEnvironment,
   propertyId: string, organizationId: string, now = new Date()) {
   const p = await db.property.findFirst({ where: { id: propertyId, organizationId }, select: selection });
   if (!p || !hybridFeeEligible(p, env, now)) return {} as Record<string, string>;
+  if (!await legacyPinAIFeeAllowedByHaas(db,env,{organizationId,propertyId}))return {} as Record<string,string>;
   return { pinAIFeeAmountCents: "100", pinAITermsVersion: TERMS.version,
     pinAITermsAcceptedBy: p.pinAITermsAcceptedBy!, pinAITermsAcceptedAt: p.pinAITermsAcceptedAt!.toISOString() };
 }
@@ -29,6 +31,7 @@ export async function captureHybridMembershipFee(tx: Prisma.TransactionClient, e
   if (!r || r.status === "CANCELLED" || r.source === "DIRECT_BOOKING" ||
     r.externalProvider === "PIN_GO_DIRECT" || hasDemoMarker(r) || !hybridFeeEligible(r.property, env, now)) return "NOT_ELIGIBLE";
   const p = r.property;
+  if (!await legacyPinAIFeeAllowedByHaas(tx,env,{organizationId:p.organizationId,propertyId:p.id}))return "NOT_ELIGIBLE";
   const sub = await tx.subscription.findUnique({ where: { organizationId: p.organizationId } });
   const result = await tx.pinAIReservationFee.createMany({ skipDuplicates: true, data: [{ reservationId,
     propertyId: p.id, organizationId: p.organizationId, amountCents: 100, currency: "USD", termsVersion: TERMS.version,
