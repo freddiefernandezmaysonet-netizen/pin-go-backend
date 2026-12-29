@@ -43,6 +43,6 @@ export async function isScopedCanaryReceiptAllowed(db: PrismaClient, env: NodeJS
     targetEngine:"COMMUNICATIONS",intentType:"REQUEST_COMMUNICATION",reasonCode:"PRECHECKIN_CANARY_FIRST_SEND",
     expectedOutcomeCode:"COMMUNICATION_DELIVERY_FINAL",status:{in:["CLAIMED","WAITING_FOR_EVIDENCE","SUCCEEDED"]},
     AND:[{payload:{path:["messageLogId"],equals:messageLogId}},{payload:{path:["communicationType"],equals:"PRECHECKIN"}},
-      {payload:{path:["channel"],equals:channel}}]},select:{id:true}});
+      {payload:{path:["channel"],equals:channel.toUpperCase()}}]},select:{id:true}});
   return !!intent;
 }

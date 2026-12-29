@@ -1,3 +1,4 @@
+import { normalizeGuestJourneyCoordinationPayload } from "../services/guest-journey-coordination-intent-key";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHmac } from "node:crypto";
@@ -33,7 +34,7 @@ test("signed canary callbacks persist early receipts, deliver after exact bind, 
   const m=await db.messageLog.create({data:{id,provider:channel==="sms"?"twilio":"resend",organizationId:org.id,
    propertyId:p.id,reservationId:r.id,communicationType:"PRECHECKIN",channel,to:channel==="sms"?phone:email,body:"fixture",status:"E7_SENDING"}});
   const i=await db.guestJourneyCoordinationIntent.create({data:{intentKey:id,reservationId:r.id,journeyId:journey.id,intentType:"REQUEST_COMMUNICATION",
-   targetEngine:"COMMUNICATIONS",reasonCode:"PRECHECKIN_CANARY_FIRST_SEND",expectedOutcomeCode:"COMMUNICATION_DELIVERY_FINAL",evidenceFingerprint:id,payload:{messageLogId:id,communicationType:"PRECHECKIN",channel},claimCount:1,status:"WAITING_FOR_EVIDENCE"}});
+   targetEngine:"COMMUNICATIONS",reasonCode:"PRECHECKIN_CANARY_FIRST_SEND",expectedOutcomeCode:"COMMUNICATION_DELIVERY_FINAL",evidenceFingerprint:id,payload:normalizeGuestJourneyCoordinationPayload("REQUEST_COMMUNICATION",{messageLogId:id,communicationType:"PRECHECKIN",channel})!,claimCount:1,status:"WAITING_FOR_EVIDENCE"}});
   await db.guestJourneyCoordinationIntentAttempt.create({data:{intentId:i.id,attemptNumber:1,targetEngine:"COMMUNICATIONS",intentType:"REQUEST_COMMUNICATION",handlerCode:"fixture",leaseTokenFingerprint:id,inputEvidenceFingerprint:id,outcome:"WAITING_FOR_EVIDENCE",startedAt:new Date(Date.now()-120000),leaseExpiresAt:new Date(Date.now()-1000),completedAt:new Date()}});
   return {m,i};
  };

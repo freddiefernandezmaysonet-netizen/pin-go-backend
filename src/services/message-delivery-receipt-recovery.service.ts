@@ -39,7 +39,7 @@ export async function recoverDeliveryReceipts(db: PrismaClient, env: NodeJS.Proc
             AND i."reasonCode" = 'PRECHECKIN_CANARY_FIRST_SEND'
             AND i."targetEngine" = 'COMMUNICATIONS' AND i."intentType" = 'REQUEST_COMMUNICATION'
             AND i.status = 'WAITING_FOR_EVIDENCE'
-            AND i.payload->>'communicationType' = 'PRECHECKIN' AND i.payload->>'channel' = m.channel
+            AND i.payload->>'communicationType' = 'PRECHECKIN' AND i.payload->>'channel' = UPPER(m.channel)
         )` : Prisma.empty;
         const rows = await tx.$queryRaw<MessageDeliveryReceipt[]> `
           SELECT * FROM "MessageDeliveryReceipt"
