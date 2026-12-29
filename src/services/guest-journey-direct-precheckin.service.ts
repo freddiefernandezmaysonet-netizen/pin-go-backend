@@ -44,4 +44,3 @@ export async function runDirectPrecheckinOwner(db: PrismaClient, config: GuestJo
     await reconcileGuestJourneyCommunicationEvidence(db,{...scope,intentId:intent.id});
   }
 }
-

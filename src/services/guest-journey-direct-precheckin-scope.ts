@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
-import type { ProviderDeliveryOutcome } from "./guest-journey-communications-delivery-outcome.service";
-import { isCanaryMessageId, type CanaryReceiptScope } from "./guest-journey-canary-receipt-scope";
+import type { ProviderDeliveryOutcome } from "./guest-journey-communications-delivery-outcome.service.js";
+import { isCanaryMessageId, type CanaryReceiptScope } from "./guest-journey-canary-receipt-scope.js";
 
 export const DIRECT_PRECHECKIN_REASON = "PRECHECKIN_DIRECT_FIRST_SEND";
 export const DIRECT_PRECHECKIN_EMAIL_TAG = "pingo_direct_precheckin_message_id";
