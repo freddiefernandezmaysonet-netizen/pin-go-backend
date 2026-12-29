@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Organization {
+  pinAIMonthlyMemberships PinAIMonthlyMembership[]
   pinAIReservationFees PinAIReservationFee[]
   id               String          @id @default(cuid())
   name             String
@@ -229,6 +230,7 @@ model OrganizationInvitation {
 }
 
 model Property {
+  pinAIMonthlyMembership PinAIMonthlyMembership?
   directDiscountConfig DirectBookingDiscountConfig?
   directPricingSnapshots DirectBookingPricingSnapshot[]
 
@@ -3873,4 +3875,34 @@ model MessageDeliveryReceipt {
   @@unique([provider, accountKey, eventKey])
   @@index([provider, accountKey, providerMessageId], map: "MessageDeliveryReceipt_provider_account_message_idx")
   @@index([receivedAt])
+}
+
+// Monthly optional Pin AI billing is not the base Subscription row.
+model PinAIMonthlyMembership {
+  id                        String   @id @default(cuid())
+  organizationId            String
+  propertyId                String   @unique
+  revision                  Int      @default(1)
+  state                     String   @default("CHECKOUT_PENDING")
+  termsVersion              String
+  acceptedBy                String
+  acceptedAt                DateTime
+  consentPropertyRevision   Int
+  consentOrganizationRevision Int
+  stripeCustomerId          String
+  stripePriceId             String
+  stripeCheckoutSessionId   String?  @unique
+  stripeSubscriptionId      String?  @unique
+  stripeInvoiceId           String?
+  stripeChargeId            String?
+  stripePaymentIntentId     String?
+  paidFrom                  DateTime?
+  paidThrough               DateTime?
+  cancelAtPeriodEnd         Boolean  @default(false)
+  lastVerifiedAt            DateTime?
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  @@index([organizationId, state])
 }
