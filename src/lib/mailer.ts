@@ -1,3 +1,5 @@
+import { resolveCanaryResendTestMode } from "../services/guest-journey-canary-resend-test-mode.js";
+import { CANARY_EMAIL_TAG, isCanaryMessageId } from "../services/guest-journey-canary-receipt-scope.js";
 import { Resend } from "resend";
 import { guestPinAIInformationEnabled } from "../pin-ai/guest-information-availability.js";
 import { getEmailSender } from "./email-senders.js";
@@ -67,6 +69,7 @@ export type SendGuestContactRecoveryHostNoticeInput = {
 };
 
 export type SendGuestPreCheckinEmailInput = {
+  canaryMessageLogId?: string;
   directBookingUrl?: string | null;
   arrivalLocation?: string | null;
   to: string;
@@ -2202,8 +2205,11 @@ export function getGuestPreCheckinEmailSubject(input: {
 }
 
 export async function sendGuestPreCheckinEmail(
-  input: SendGuestPreCheckinEmailInput
+  input: SendGuestPreCheckinEmailInput,
+  createQaClient: (apiKey: string) => Pick<Resend, "emails"> = apiKey => new Resend(apiKey)
 ) {
+  const qa = resolveCanaryResendTestMode(process.env, input.canaryMessageLogId, input.to);
+  const precheckinResend = qa ? createQaClient(qa.apiKey) : resend;
   const language = resolveGuestLanguage(input.preferredLanguage);
   const isSpanish = language === "es";
   const safeReservationNumber = escapeHtml(input.reservationNumber);
@@ -2227,7 +2233,7 @@ export async function sendGuestPreCheckinEmail(
     ? escapeHtml(input.address.trim())
     : null;
 
-  if (!resend) {
+  if (!precheckinResend) {
     if (isProd) {
       throw new Error("RESEND_API_KEY missing in production");
     }
@@ -2274,11 +2280,15 @@ export async function sendGuestPreCheckinEmail(
       </div>
     `;
 
-  const { data, error } = await resend.emails.send({
-    from: getEmailSender("reservations"),
+  const { data, error } = await precheckinResend.emails.send({
+    from: qa ? qa.from : getEmailSender("reservations"),
     to: input.to,
-    ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+    ...(!qa && input.replyTo ? { replyTo: input.replyTo } : {}),
     subject: getGuestPreCheckinEmailSubject(input),
+    ...(isCanaryMessageId(input.canaryMessageLogId) && process.env.GUEST_JOURNEY_CANARY_EXECUTE === "1" &&
+      process.env.GUEST_JOURNEY_CANARY_EMAIL_CALLBACK_ENABLED === "1" &&
+      input.to === process.env.GUEST_JOURNEY_CANARY_EMAIL
+      ? {tags:[{name:CANARY_EMAIL_TAG,value:input.canaryMessageLogId}]} : {}),
     html: `
       <div style="font-family:Arial,sans-serif;color:#111827;line-height:1.6;max-width:680px;margin:0 auto;">
         <div style="background:linear-gradient(135deg,#020617,#1d4ed8);color:#ffffff;border-radius:18px;padding:24px;margin-bottom:20px;">

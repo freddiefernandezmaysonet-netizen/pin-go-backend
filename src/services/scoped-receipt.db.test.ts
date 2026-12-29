@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { normalizeGuestJourneyCoordinationPayload } from "./guest-journey-coordination-intent-key";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
@@ -23,8 +25,8 @@ test("exact test-property receipt recovery, both channels, no replay or cross-sc
  const create=async(label:string,channel:"sms"|"email",r:typeof stay,p:typeof testProperty,reason="PRECHECKIN_CANARY_FIRST_SEND",state:"WAITING_FOR_EVIDENCE"|"PENDING"="WAITING_FOR_EVIDENCE",wrongAccount=false)=>{
    const provider=channel==="sms"?"twilio":"resend", account=channel==="sms"?smsAccount:emailAccount;
    const message=await db.messageLog.create({data:{provider,providerAccountKey:account,providerMessageId:label,organizationId:p.organizationId,propertyId:p.id,reservationId:r.id,communicationType:"PRECHECKIN",channel,to:"fixture@example.test",body:"fixture",status:"E7_SENDING"}});
-   const intent=await db.guestJourneyCoordinationIntent.create({data:{intentKey:label,reservationId:r.id,journeyId:journeys.get(r.id)!,intentType:"REQUEST_COMMUNICATION",targetEngine:"COMMUNICATIONS",reasonCode:reason,expectedOutcomeCode:"COMMUNICATION_DELIVERY_FINAL",evidenceFingerprint:label,payload:{messageLogId:message.id,communicationType:"PRECHECKIN",channel},claimCount:1,status:state}});
-   await db.guestJourneyCoordinationIntentAttempt.create({data:{intentId:intent.id,attemptNumber:1,targetEngine:"COMMUNICATIONS",intentType:"REQUEST_COMMUNICATION",handlerCode:"fixture",leaseTokenFingerprint:label,inputEvidenceFingerprint:label,outcome:"WAITING_FOR_EVIDENCE",startedAt:new Date(goodTime.getTime()-60000),leaseExpiresAt:new Date(goodTime.getTime()-1000),completedAt:goodTime}});
+   const intent=await db.guestJourneyCoordinationIntent.create({data:{intentKey:label,reservationId:r.id,journeyId:journeys.get(r.id)!,intentType:"REQUEST_COMMUNICATION",targetEngine:"COMMUNICATIONS",reasonCode:reason,expectedOutcomeCode:"COMMUNICATION_DELIVERY_FINAL",evidenceFingerprint:label,payload:normalizeGuestJourneyCoordinationPayload("REQUEST_COMMUNICATION",{messageLogId:message.id,communicationType:"PRECHECKIN",channel})!,claimCount:1,status:state}});
+   await db.guestJourneyCoordinationIntentAttempt.create({data:{intentId:intent.id,attemptNumber:1,targetEngine:"COMMUNICATIONS",intentType:"REQUEST_COMMUNICATION",handlerCode:"COMMUNICATION_RETRY_V1",leaseTokenFingerprint:createHash("sha256").update(label).digest("hex"),inputEvidenceFingerprint:createHash("sha256").update(label).digest("hex"),outcome:"WAITING_FOR_EVIDENCE",startedAt:new Date(goodTime.getTime()-60000),leaseExpiresAt:new Date(goodTime.getTime()-1000),completedAt:goodTime}});
    const receipt=await db.messageDeliveryReceipt.create({data:{id:label,provider,accountKey:wrongAccount?emailAccount+"_different":account,eventKey:label,fingerprint:label,providerMessageId:label,deliveryStatus:"DELIVERED",eventAt:goodTime,deliveredAt:goodTime}});
    return {message,intent,receipt};
  };

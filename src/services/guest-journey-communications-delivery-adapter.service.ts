@@ -1,3 +1,4 @@
+import { resolveCanaryResendTestMode } from "./guest-journey-canary-resend-test-mode.js";
 import { deliveryAccountBindingEnabled, readDeliveryAccountKey } from "./message-delivery-account-binding.service";
 import { resolvePrecheckinDirectBookingUrl } from "./precheckin-direct-booking-link.service.js";
 import { formatPropertyArrivalLocation } from "./property-arrival-location.js";
@@ -11,6 +12,7 @@ import { firstPrecheckinBlockReason } from "./guest-journey-communications-prech
 import { PrismaClient, ReservationStatus } from "@prisma/client";
 
 import { sendSms } from "../integrations/twilio/twilio.client";
+import { configuredCanaryScope, type CanaryReceiptScope } from "./guest-journey-canary-receipt-scope";
 import {
   getResendDeliveryAccountKey,
   sendDirectBookingGuestCancellationEmail,
@@ -44,6 +46,7 @@ type DeliveryDependencies = {
     reservationId: string;
     organizationId: string;
     propertyId: string;
+    canaryScope?: CanaryReceiptScope;
   }) => Promise<unknown>;
 };
 
@@ -107,6 +110,7 @@ async function sendEmailWithoutAccountEnvelope(input: {
   reservationId: string;
   organizationId: string;
   propertyId: string;
+  canaryScope?: CanaryReceiptScope;
 }): Promise<unknown> {
   const payload = { ...input.retryPayload, to: input.to } as any;
 
@@ -158,6 +162,8 @@ async function sendEmailWithoutAccountEnvelope(input: {
         select: { complexName: true, unitNumber: true },
       });
       return sendGuestPreCheckinEmail({
+        ...(configuredCanaryScope(process.env, "email", input.canaryScope, input.to)
+          ? { canaryMessageLogId: input.canaryScope!.messageLogId } : {}),
         directBookingUrl: await resolvePrecheckinDirectBookingUrl(input.prisma, input.reservationId),
         arrivalLocation: formatPropertyArrivalLocation(arrivalProperty ?? {}, clean(payload.preferredLanguage)),
         to: input.to,
@@ -251,7 +257,16 @@ async function sendEmailWithoutAccountEnvelope(input: {
 }
 
 async function defaultSendEmail(input: Parameters<typeof sendEmailWithoutAccountEnvelope>[0]): Promise<unknown> {
-  const accountKey = deliveryAccountBindingEnabled() ? getResendDeliveryAccountKey() : null;
+  let accountKey: string | null;
+  if (input.canaryScope && process.env.GUEST_JOURNEY_CANARY_RESEND_TEST_MODE === "1") {
+    if (input.type !== "PRECHECKIN" || !configuredCanaryScope(process.env, "email", input.canaryScope, input.to))
+      throw Error("APMS_RESEND_QA_SCOPE_REQUIRED");
+    const qa = resolveCanaryResendTestMode(process.env, input.canaryScope.messageLogId, input.to);
+    if (!qa) throw Error("APMS_RESEND_QA_TEST_CONFIGURATION_INVALID");
+    accountKey = qa.accountKey;
+  } else {
+    accountKey = deliveryAccountBindingEnabled() ? getResendDeliveryAccountKey() : null;
+  }
   const result = await sendEmailWithoutAccountEnvelope(input);
   return accountKey && result && typeof result === "object"
     ? { ...result, deliveryAccountKey: accountKey } : result;
@@ -694,8 +709,10 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
   let timedOut = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
+    const canaryScope = firstSend ? {messageLogId: message.id, organizationId: claim.organizationId,
+      propertyId: claim.propertyId, reservationId: claim.reservationId} : undefined;
     const providerPromise = requestedChannel === "sms"
-      ? dependencies.sendSms(message.to, smsBody)
+      ? dependencies.sendSms(message.to, smsBody, canaryScope)
       : dependencies.sendEmail({
           prisma,
           type: requestedType,
@@ -704,6 +721,7 @@ export async function executeGuestJourneyCommunicationDeliveryAdapter(
           reservationId: claim.reservationId,
           organizationId: claim.organizationId,
           propertyId: claim.propertyId,
+          ...(canaryScope ? {canaryScope} : {}),
         });
     // A late acknowledgement is acceptance evidence, never proof of delivery.
     // Keep the send fence until receipt reconciliation can establish the result.

@@ -1,3 +1,4 @@
+import { recoverScopedTwilioReceipt } from "./guest-journey-canary-twilio-receipt-lookup.service.js";
 import type { PrismaClient } from "@prisma/client";
 import { recoverDeliveryReceipts } from "./message-delivery-receipt-recovery.service";
 import { materializeScopedPrecheckin } from "./guest-journey-precheckin-materialization.service";
@@ -26,6 +27,10 @@ export async function runPrecheckinCanary(db: PrismaClient, config: GuestJourney
   await recoverDeliveryReceipts(db, {MESSAGE_DELIVERY_RECEIPT_RECOVERY_MODE: "APPLY"}, {
     ...scope, reservationId, smsCallbackEnabled: process.env.GUEST_JOURNEY_CANARY_SMS_CALLBACK_ENABLED === "1",
   });
+  // A missing callback is not permission to send again. This optional QA-only
+  // GET records authentic provider evidence and lets normal reconciliation close it.
+  const providerLookup = await recoverScopedTwilioReceipt(db, process.env, now);
+  if (providerLookup.providerReads) console.info("[APMS_SMS_CANARY_PROVIDER_LOOKUP]", providerLookup);
   const pending = await db.guestJourneyCoordinationIntent.findMany({where: {
     reservationId, targetEngine: "COMMUNICATIONS", reasonCode: "PRECHECKIN_CANARY_FIRST_SEND", status: "WAITING_FOR_EVIDENCE",
     reservation: {propertyId, property: {organizationId}},
