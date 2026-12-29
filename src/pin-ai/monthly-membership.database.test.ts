@@ -115,9 +115,9 @@ test("native PostgreSQL: active or pending add-on prevents archive and org disab
  assert.equal(await db.pinAIMonthlyMembership.count({where:{id:row.id}}),1);
  }finally{await db.$disconnect();}
 });
-test("native PostgreSQL: exact terminal base stops future add-on billing; past due and mismatched base do not",{skip:!enabled},async()=>{
- const db=new PrismaClient(),stamp=randomUUID();
- try{
+test("native PostgreSQL: cancelled or unpaid base stops add-on billing; temporary recovery and mismatched base do not",{skip:!enabled},async()=>{
+ const db=new PrismaClient();
+ try{for(const terminalStatus of ["CANCELED","UNPAID"] as const){const stamp=randomUUID();
  const org=await db.organization.create({data:{name:"Synthetic terminal",pinAIEnabled:true,pinAIRevision:1}});
  const p=await db.property.create({data:{name:"Synthetic terminal property",organizationId:org.id,status:"ACTIVE"}});
  const who=await db.dashboardUser.create({data:{organizationId:org.id,email:stamp+"@example.invalid",passwordHash:"synthetic",role:"ORG_ADMIN"}});
@@ -127,10 +127,17 @@ test("native PostgreSQL: exact terminal base stops future add-on billing; past d
  const provider:any={cancelAtRenewal:async(scope:any,terminal:boolean)=>{assert.equal(scope.stripeSubscriptionId,row.stripeSubscriptionId);assert.equal(terminal,true);calls++;},readSubscription:async(scope:any,id:string)=>({subscription:{id,livemode:false,customer:base.stripeCustomerId,status:"canceled",metadata:{flow:"pin_ai_monthly_membership",membershipId:scope.id,membershipRevision:String(scope.revision),organizationId:org.id,propertyId:p.id},items:{data:[{price,quantity:1}]},cancel_at_period_end:false,latest_invoice:null},invoice:null})};
  const scope={organizationId:org.id,stripeSubscriptionId:base.stripeSubscriptionId!,stripeCustomerId:base.stripeCustomerId!};
  await stopMonthlyForTerminatedBase(db,env,scope,provider,false);assert.equal(calls,0);
- await db.subscription.update({where:{organizationId:org.id},data:{status:"CANCELED"}});
+ await db.subscription.update({where:{organizationId:org.id},data:{status:terminalStatus}});
  await stopMonthlyForTerminatedBase(db,env,{...scope,stripeSubscriptionId:"sub_other"},provider,false);assert.equal(calls,0);
  await stopMonthlyForTerminatedBase(db,env,scope,provider,false);assert.equal(calls,1);const saved=await db.pinAIMonthlyMembership.findUniqueOrThrow({where:{id:row.id}});assert.equal(saved.state,"CANCELED");assert.equal(saved.stripeInvoiceId,row.stripeInvoiceId);
  await stopMonthlyForTerminatedBase(db,env,scope,provider,false);assert.equal(calls,1);
- assert.equal((await db.subscription.findUniqueOrThrow({where:{organizationId:org.id}})).status,"CANCELED");
- }finally{await db.$disconnect();}
+ assert.equal((await db.subscription.findUniqueOrThrow({where:{organizationId:org.id}})).status,terminalStatus);
+ // Recovered base does not resurrect the stopped add-on or create another
+ // subscription. A fresh authorized checkout is required.
+ await db.subscription.update({where:{organizationId:org.id},data:{status:"ACTIVE"}});
+ await stopMonthlyForTerminatedBase(db,env,scope,provider,false);assert.equal(calls,1);
+ assert.equal((await db.pinAIMonthlyMembership.findUniqueOrThrow({where:{id:row.id}})).state,"CANCELED");
+ assert.equal((await db.pinAIMonthlyMembership.findUniqueOrThrow({where:{id:row.id}})).stripeInvoiceId,row.stripeInvoiceId);
+ await assert.rejects(beginMonthlyPinAICheckout(db,env,{id:who.id,orgId:org.id},p.id,{},provider),/PIN_AI_MONTHLY_TERMS_REQUIRED/);
+ }}finally{await db.$disconnect();}
 });

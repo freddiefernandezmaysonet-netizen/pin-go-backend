@@ -1,4 +1,4 @@
-import {stopMonthlyForTerminatedBase} from "../pin-ai/monthly-membership.service.js";
+import {stopMonthlyForTerminatedBase,baseRequiresMonthlyPinAIStop} from "../pin-ai/monthly-membership.service.js";
 import {createMonthlyPinAIProvider} from "../pin-ai/monthly-membership.stripe-provider.js";
 import {monthlyStripeLiveMode} from "../pin-ai/monthly-membership.webhook.js";
 import {handleMonthlyPinAIStripeEvent} from "../pin-ai/monthly-membership.webhook.js";
@@ -770,7 +770,7 @@ for (const item of items) {
     },
   }, context.observedAt);
 
-  if(process.env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED==="true"&&existing?.stripeSubscriptionId===fullSub.id&&existing.stripeCustomerId===String(fullSub.customer)&&["CANCELED","INCOMPLETE_EXPIRED"].includes(status)){
+  if(process.env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED==="true"&&existing?.stripeSubscriptionId===fullSub.id&&existing.stripeCustomerId===String(fullSub.customer)&&baseRequiresMonthlyPinAIStop(status)){
     const live=monthlyStripeLiveMode(process.env);
     if(fullSub.livemode!==live)throw Error("PIN_AI_MONTHLY_BASE_MODE_MISMATCH");
     await stopMonthlyForTerminatedBase(prisma,process.env,{organizationId,stripeCustomerId:String(fullSub.customer),stripeSubscriptionId:fullSub.id},createMonthlyPinAIProvider(stripe,process.env,live),live);

@@ -124,14 +124,18 @@ async function stopMonthlyBilling(db:Db,env:Env,scope:PinAIMonthlyMembership,pro
  await provider.cancelAtRenewal({...scope,stripeSubscriptionId:subscriptionId},forceTerminal);
  return reconcileMonthlyPinAISubscription(db,env,scope,subscriptionId,provider,live,now);
 }
-// A canceled base membership cannot leave independent per-property renewals
-// billing a former customer. Exact existing base id/customer and terminal state
-// must still match. Temporary past_due stays untouched. Stripe cancellation
-// never issues a new invoice or automatic refund; prior paid evidence remains.
+// An unpaid base has exhausted Stripe payment retries. Stop the separately
+// billed add-on, not the base itself. PAST_DUE is temporary and stays untouched.
+// If the base recovers, a new add-on checkout requires renewed property consent.
+export function baseRequiresMonthlyPinAIStop(status: string): boolean {
+ return ["CANCELED","INCOMPLETE_EXPIRED","UNPAID"].includes(status);
+}
+// Exact current base id/customer and shutdown status must still match.
+// Stripe cancellation creates no invoice or automatic refund.
 export async function stopMonthlyForTerminatedBase(db:Db,env:Env,baseScope:{organizationId:string;stripeSubscriptionId:string;stripeCustomerId:string},provider:Provider,live:boolean,now=nowDefault()){
  if(env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED!=="true")return;
  const stillTerminated=async()=>{const base=await db.subscription.findUnique({where:{organizationId:baseScope.organizationId},select:{stripeSubscriptionId:true,stripeCustomerId:true,status:true}});
- return base?.stripeSubscriptionId===baseScope.stripeSubscriptionId&&base.stripeCustomerId===baseScope.stripeCustomerId&&["CANCELED","INCOMPLETE_EXPIRED"].includes(base.status);};
+ return base?.stripeSubscriptionId===baseScope.stripeSubscriptionId&&base.stripeCustomerId===baseScope.stripeCustomerId&&baseRequiresMonthlyPinAIStop(base.status);};
  if(!await stillTerminated())return;
  const rows=await db.pinAIMonthlyMembership.findMany({where:{organizationId:baseScope.organizationId,stripeCustomerId:baseScope.stripeCustomerId,state:{notIn:["CANCELED","CHECKOUT_EXPIRED"]}}});
  let requiresReconciliation=false;

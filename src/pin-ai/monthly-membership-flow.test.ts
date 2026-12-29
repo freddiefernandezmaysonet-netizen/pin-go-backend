@@ -101,3 +101,9 @@ test("terminal base shutdown isolates unresolved Checkout and is replay-safe in 
   }
  }
 });
+
+test("base shutdown policy stops only canceled, expired or unpaid, not temporary recovery",async()=>{
+ const {baseRequiresMonthlyPinAIStop}=await import("./monthly-membership.service.js");
+ for(const status of ["CANCELED","INCOMPLETE_EXPIRED","UNPAID"])assert.equal(baseRequiresMonthlyPinAIStop(status),true,status);
+ for(const status of ["ACTIVE","TRIALING","PAST_DUE","INCOMPLETE","PAUSED","UNKNOWN"])assert.equal(baseRequiresMonthlyPinAIStop(status),false,status);
+});

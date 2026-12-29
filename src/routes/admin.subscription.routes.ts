@@ -1,4 +1,4 @@
-import {stopMonthlyForTerminatedBase} from "../pin-ai/monthly-membership.service.js";
+import {stopMonthlyForTerminatedBase,baseRequiresMonthlyPinAIStop} from "../pin-ai/monthly-membership.service.js";
 import {createMonthlyPinAIProvider} from "../pin-ai/monthly-membership.stripe-provider.js";
 import {monthlyStripeLiveMode} from "../pin-ai/monthly-membership.webhook.js";
 import { assertBaseMembershipSubscription, isPinAIMonthlySubscription } from "../pin-ai/monthly-membership.policy.js";
@@ -184,7 +184,7 @@ const currentPeriodStart = fullSub.current_period_start
   : null;
 
     // Only the exact previously-current terminal base may terminate add-ons.
-    const previousBase=process.env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED==="true"&&["CANCELED","INCOMPLETE_EXPIRED"].includes(status)?await prisma.subscription.findUnique({where:{organizationId:orgId},select:{stripeSubscriptionId:true,stripeCustomerId:true}}):null;
+    const previousBase=process.env.PIN_AI_MONTHLY_MEMBERSHIP_ROUTING_ENABLED==="true"&&baseRequiresMonthlyPinAIStop(status)?await prisma.subscription.findUnique({where:{organizationId:orgId},select:{stripeSubscriptionId:true,stripeCustomerId:true}}):null;
     // 6) Upsert a DB
     const saved = await prisma.subscription.upsert({
       where: { organizationId: orgId },

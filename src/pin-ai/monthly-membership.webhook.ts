@@ -2,7 +2,7 @@ import type Stripe from "stripe";
 import type {PrismaClient,PinAIMonthlyMembership} from "@prisma/client";
 import {PIN_AI_MONTHLY_SUBSCRIPTION_FLOW,isPinAIMonthlySubscription} from "./monthly-membership.policy.js";
 import {createMonthlyPinAIProvider} from "./monthly-membership.stripe-provider.js";
-import {reconcileMonthlyPinAISubscription,stopMonthlyForTerminatedBase} from "./monthly-membership.service.js";
+import {reconcileMonthlyPinAISubscription,stopMonthlyForTerminatedBase,baseRequiresMonthlyPinAIStop} from "./monthly-membership.service.js";
 type Env=Readonly<Record<string,string|undefined>>;
 function ref(value:unknown):string|null {return typeof value==="string"?value: value&&typeof value==="object"&&"id" in value&&typeof value.id==="string"?value.id:null;}
 export function monthlyStripeLiveMode(env:Env):boolean{
@@ -69,7 +69,7 @@ export async function handleMonthlyPinAIStripeEvent(db:PrismaClient,stripe:Strip
  const provider=createMonthlyPinAIProvider(stripe,env,monthlyStripeLiveMode(env));
  await reconcileMonthlyPinAISubscription(db,env,row,subscriptionId,provider,monthlyStripeLiveMode(env),new Date());
  const base=await db.subscription.findUnique({where:{organizationId:row.organizationId},select:{stripeSubscriptionId:true,stripeCustomerId:true,status:true}});
- if(base?.stripeSubscriptionId&&base.stripeCustomerId===row.stripeCustomerId&&["CANCELED","INCOMPLETE_EXPIRED"].includes(base.status)){
+ if(base?.stripeSubscriptionId&&base.stripeCustomerId===row.stripeCustomerId&&baseRequiresMonthlyPinAIStop(base.status)){
   await stopMonthlyForTerminatedBase(db,env,{organizationId:row.organizationId,stripeCustomerId:row.stripeCustomerId,stripeSubscriptionId:base.stripeSubscriptionId},provider,monthlyStripeLiveMode(env));
  }
  return true;
