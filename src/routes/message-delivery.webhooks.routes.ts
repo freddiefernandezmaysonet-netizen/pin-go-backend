@@ -1,3 +1,4 @@
+import { extractDirectPrecheckinTag, isScopedDirectPrecheckinReceiptAllowed } from "../services/guest-journey-direct-precheckin-scope";
 import { captureVerifiedDeliveryReceipt } from "../services/message-delivery-receipt-capture.service";
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
@@ -147,6 +148,12 @@ export function buildMessageDeliveryWebhookRouter(
         // Reuse its original signature verification, but capture only the
         // explicitly enabled, synthetic, exact-scope canary. Untagged Legacy
         // events keep their existing path and capture configuration.
+        const directTag = extractDirectPrecheckinTag(event);
+        const direct = directTag.tagged;
+        if (direct && (!directTag.messageId || !directTag.recipient ||
+          !await isScopedDirectPrecheckinReceiptAllowed(prisma,env,"email",directTag.messageId,directTag.recipient,outcome))) {
+          return res.status(202).json({ok:true,ignored:true});
+        }
         const tag = extractResendCanaryTag(event);
         const sharedCanary = env.GUEST_JOURNEY_CANARY_EMAIL_SHARED_WEBHOOK_ENABLED === "1" &&
           tag.tagged;
@@ -165,8 +172,8 @@ export function buildMessageDeliveryWebhookRouter(
           }
         }
         const receipt = await captureVerifiedDeliveryReceipt(prisma, outcome, { eventId: svixId },
-          sharedCanary ? {...env, MESSAGE_DELIVERY_RECEIPT_INBOX_MODE:"CAPTURE"} : env);
-        if (sharedCanary && !receipt.retained) throw Error("RESEND_SHARED_CANARY_RECEIPT_NOT_RETAINED");
+          sharedCanary || direct ? {...env, MESSAGE_DELIVERY_RECEIPT_INBOX_MODE:"CAPTURE"} : env);
+        if ((sharedCanary || direct) && !receipt.retained) throw Error("RESEND_SHARED_CANARY_RECEIPT_NOT_RETAINED");
         if (receipt.retained) {
           return res.status(200).json({ ok: true, retained: true, matched: false, applied: false });
         }
@@ -204,8 +211,9 @@ export function buildMessageDeliveryWebhookRouter(
   );
 
   router.post(
-    "/webhooks/delivery/twilio",
+    ["/webhooks/delivery/twilio", "/webhooks/delivery/twilio/direct/:messageId"],
     async (req: any, res) => {
+      const messageId: string|undefined=req.params.messageId;
       if (!deliveryWebhooksEnabled(env)) {
         return res.status(404).send(
           "MESSAGE_DELIVERY_WEBHOOKS_DISABLED"
@@ -214,8 +222,9 @@ export function buildMessageDeliveryWebhookRouter(
 
       const authToken =
         clean(env.TWILIO_AUTH_TOKEN);
-      const callbackUrl =
-        twilioCallbackUrl(env);
+      const baseCallbackUrl = twilioCallbackUrl(env);
+      if (messageId && !/^gjfirst_[a-f0-9]{64}$/.test(messageId)) return res.sendStatus(404);
+      const callbackUrl = baseCallbackUrl && (messageId ? baseCallbackUrl + "/direct/" + messageId : baseCallbackUrl);
       const signature =
         clean(req.header("x-twilio-signature"));
 
@@ -254,7 +263,12 @@ export function buildMessageDeliveryWebhookRouter(
       }
 
       try {
-        const receipt = await captureVerifiedDeliveryReceipt(prisma, outcome, { accountSid: clean(req.body?.AccountSid) }, env);
+        if (messageId) {
+          if (req.body?.AccountSid !== env.TWILIO_ACCOUNT_SID) return res.sendStatus(403);
+          if (!await isScopedDirectPrecheckinReceiptAllowed(prisma,env,"sms",messageId,clean(req.body?.To),outcome)) return res.sendStatus(404);
+        }
+        const receipt = await captureVerifiedDeliveryReceipt(prisma, outcome, { accountSid: clean(req.body?.AccountSid) },
+          messageId ? {...env, MESSAGE_DELIVERY_RECEIPT_INBOX_MODE:"CAPTURE"} : env);
         if (receipt.retained) return res.status(204).send();
         await recordMessageDeliveryOutcome(
           prisma,
