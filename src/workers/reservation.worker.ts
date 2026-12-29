@@ -717,26 +717,37 @@ async function fetchDueCheckins(now: Date) {
   });
 }
 async function fetchDueCheckouts(now: Date) {
+  // Only the Legacy revocation queue can exclude work the recovery engine
+  // cannot claim. Leave the Guest Journey ownership handoff unchanged.
+  const dueGrant: import("@prisma/client").Prisma.AccessGrantWhereInput = {
+    type: AccessGrantType.GUEST,
+    status: AccessStatus.ACTIVE,
+    endsAt: { lte: now },
+    ...(!GUEST_JOURNEY_ACCESS_OWNER_CONFIG.enabled ? {
+      OR: [
+        { recoveryOperation: null },
+        { recoveryOperation: { not: ACCESS_RECOVERY_OPERATION.REVOKE } },
+        {
+          recoveryOperation: ACCESS_RECOVERY_OPERATION.REVOKE,
+          recoveryExhaustedAt: null,
+          OR: [
+            { recoveryNextAttemptAt: null },
+            { recoveryNextAttemptAt: { lte: now } },
+          ],
+        },
+      ],
+    } : {}),
+  };
   return prisma.reservation.findMany({
     where: {
-      accessGrants: {
-        some: {
-          type: AccessGrantType.GUEST,
-          status: AccessStatus.ACTIVE,
-          endsAt: { lte: now },
-        },
-      },
+      accessGrants: { some: dueGrant },
     },
     take: BATCH_SIZE,
     orderBy: { updatedAt: 'asc' },
     include: {
       property: { select: { organizationId: true } }, // ✅ añadido
       accessGrants: {
-        where: {
-          type: AccessGrantType.GUEST,
-          status: AccessStatus.ACTIVE,
-          endsAt: { lte: now },
-        },
+        where: dueGrant,
         orderBy: { endsAt: 'asc' },
         take: 10,
         include: { lock: true },
