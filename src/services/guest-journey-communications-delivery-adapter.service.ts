@@ -1,3 +1,4 @@
+import { resolveCanaryResendTestMode } from "./guest-journey-canary-resend-test-mode.js";
 import { deliveryAccountBindingEnabled, readDeliveryAccountKey } from "./message-delivery-account-binding.service";
 import { resolvePrecheckinDirectBookingUrl } from "./precheckin-direct-booking-link.service.js";
 import { formatPropertyArrivalLocation } from "./property-arrival-location.js";
@@ -256,7 +257,16 @@ async function sendEmailWithoutAccountEnvelope(input: {
 }
 
 async function defaultSendEmail(input: Parameters<typeof sendEmailWithoutAccountEnvelope>[0]): Promise<unknown> {
-  const accountKey = deliveryAccountBindingEnabled() ? getResendDeliveryAccountKey() : null;
+  let accountKey: string | null;
+  if (input.canaryScope && process.env.GUEST_JOURNEY_CANARY_RESEND_TEST_MODE === "1") {
+    if (input.type !== "PRECHECKIN" || !configuredCanaryScope(process.env, "email", input.canaryScope, input.to))
+      throw Error("APMS_RESEND_QA_SCOPE_REQUIRED");
+    const qa = resolveCanaryResendTestMode(process.env, input.canaryScope.messageLogId, input.to);
+    if (!qa) throw Error("APMS_RESEND_QA_TEST_CONFIGURATION_INVALID");
+    accountKey = qa.accountKey;
+  } else {
+    accountKey = deliveryAccountBindingEnabled() ? getResendDeliveryAccountKey() : null;
+  }
   const result = await sendEmailWithoutAccountEnvelope(input);
   return accountKey && result && typeof result === "object"
     ? { ...result, deliveryAccountKey: accountKey } : result;
