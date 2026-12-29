@@ -1,5 +1,4 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import Twilio from "twilio";
 import { persistAuditEntry } from "../apms/audit-persistence.service.js";
 import { isScopedCanaryReceiptAllowed } from "./guest-journey-canary-receipt-scope.js";
 import { recordMessageDeliveryOutcome } from "./guest-journey-communications-delivery-outcome.service.js";
@@ -19,12 +18,22 @@ const graceMs = 120_000;
 const intervalMs = 300_000;
 const maxReads = 3;
 
-async function fetchTwilioMessage(accountSid: string, sid: string, env: NodeJS.ProcessEnv): Promise<ObservedMessage> {
-  const client = Twilio(clean(env.TWILIO_API_KEY), clean(env.TWILIO_API_SECRET),
-    {accountSid, timeout: 5000, autoRetry: false});
-  const message = await client.messages(sid).fetch();
-  return {sid: message.sid, accountSid: message.accountSid, to: message.to, from: message.from,
-    status: message.status, errorCode: message.errorCode, dateUpdated: message.dateUpdated};
+export async function fetchTwilioMessage(accountSid: string, sid: string, env: NodeJS.ProcessEnv,
+  fetcher: typeof fetch = globalThis.fetch): Promise<ObservedMessage> {
+  const key=clean(env.TWILIO_API_KEY), secret=clean(env.TWILIO_API_SECRET);
+  if (!/^AC[0-9a-f]{32}$/i.test(accountSid) || !/^SM[0-9a-f]{32}$/i.test(sid) ||
+      accountSid !== clean(env.TWILIO_ACCOUNT_SID) || !key || !secret) throw Error("SMS_LOOKUP_IDENTITY_INVALID");
+  const response = await fetcher(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages/${sid}.json`, {
+    method: "GET", redirect: "error", signal: AbortSignal.timeout(5000),
+    headers: {Authorization: "Basic "+Buffer.from(key+":"+secret).toString("base64"), Accept: "application/json"},
+  });
+  if (!response.ok) throw Error("SMS_LOOKUP_PROVIDER_HTTP_ERROR");
+  const raw = await response.json() as Record<string,unknown>;
+  if (!raw || !["sid","account_sid","to","from","status"].every(k => typeof raw[k] === "string") ||
+      !(raw.error_code === null || typeof raw.error_code === "number")) throw Error("SMS_LOOKUP_PROVIDER_RESPONSE_INVALID");
+  return {sid:raw.sid as string,accountSid:raw.account_sid as string,to:raw.to as string,from:raw.from as string,
+    status:raw.status as string,errorCode:raw.error_code as number|null,
+    dateUpdated:typeof raw.date_updated === "string" ? new Date(raw.date_updated) : null};
 }
 
 function result(action: string, providerReads = 0): LookupResult {

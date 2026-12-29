@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { makeScopedTwilioReceiptLookup } from "./guest-journey-canary-twilio-receipt-lookup.service.js";
+import { fetchTwilioMessage, makeScopedTwilioReceiptLookup } from "./guest-journey-canary-twilio-receipt-lookup.service.js";
 import { materializeScopedPrecheckin } from "./guest-journey-precheckin-materialization.service.js";
 import { reconcileGuestJourneyCommunicationEvidence } from "./guest-journey-communications-recovery.service.js";
 
@@ -75,4 +75,22 @@ test("canary GET recovers a lost SMS callback from provider evidence, preserves 
   assert.equal(await db.messageLog.count({where:{reservationId:r.id,channel:"sms"}}),1);
   assert.equal((await lookup(db,env,new Date())).providerReads,0);
   assert.equal(reads,4);
+});
+
+
+test("Twilio recovery transport authenticates one exact fixed-host GET, with timeout and no redirects", async()=>{
+  const account="AC"+"a".repeat(32), sid="SM"+"b".repeat(32), phone="+15005550006", from="+15005550007";
+  const env={TWILIO_ACCOUNT_SID:account,TWILIO_API_KEY:"fixture-key",TWILIO_API_SECRET:"fixture-secret"};
+  let calls=0;
+  const transport=(async(url,options)=>{
+    calls++;
+    assert.equal(String(url),`https://api.twilio.com/2010-04-01/Accounts/${account}/Messages/${sid}.json`);
+    assert.equal(options?.method,"GET");assert.equal(options?.redirect,"error");assert.ok(options?.signal instanceof AbortSignal);
+    assert.equal(new Headers(options?.headers).get("authorization"),"Basic "+Buffer.from("fixture-key:fixture-secret").toString("base64"));
+    return Response.json({sid,account_sid:account,to:phone,from,status:"delivered",error_code:null,date_updated:"Tue, 29 Dec 2026 16:22:47 +0000"});
+  }) as typeof fetch;
+  const r=await fetchTwilioMessage(account,sid,env,transport);
+  assert.equal(r.status,"delivered");assert.equal(r.accountSid,account);assert.equal(r.dateUpdated?.toISOString(),"2026-12-29T16:22:47.000Z");
+  await assert.rejects(fetchTwilioMessage(account,"invalid",env,transport),/IDENTITY_INVALID/);
+  assert.equal(calls,1);
 });
