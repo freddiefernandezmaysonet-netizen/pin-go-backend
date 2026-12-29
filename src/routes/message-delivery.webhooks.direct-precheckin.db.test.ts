@@ -22,7 +22,7 @@ test("exact production API: signed normal Direct Booking receipt ingress retains
    const id="gjfirst_"+createHash("sha256").update(r.id+label).digest("hex");
    await db.messageLog.create({data:{id,organizationId:o.id,propertyId,reservationId:r.id,channel,to:channel==="email"?email:phone,provider:channel==="email"?"resend":"twilio",communicationType:"PRECHECKIN",body:"synthetic",status:"E7_SENDING"}});
    await db.messageDispatchLog.create({data:{reservationId:r.id,type:"PRECHECKIN",channel,status:"E7_OWNED"}});
-   await db.guestJourneyCoordinationIntent.create({data:{intentKey:id,reservationId:r.id,journeyId:r.guestJourney!.id,targetEngine:"COMMUNICATIONS",intentType:"REQUEST_COMMUNICATION",reasonCode:DIRECT_PRECHECKIN_REASON,expectedOutcomeCode:"COMMUNICATION_DELIVERY_FINAL",evidenceFingerprint:id,payload:{messageLogId:id,communicationType:"PRECHECKIN",channel:channel.toUpperCase()},status:"CLAIMED",claimCount:1}});
+   await db.guestJourneyCoordinationIntent.create({data:{intentKey:id,reservationId:r.id,journeyId:r.guestJourney!.id,targetEngine:"COMMUNICATIONS",intentType:"REQUEST_COMMUNICATION",reasonCode:DIRECT_PRECHECKIN_REASON,expectedOutcomeCode:"COMMUNICATION_DELIVERY_FINAL",evidenceFingerprint:id.slice("gjfirst_".length),payload:{messageLogId:id,communicationType:"PRECHECKIN",channel:channel.toUpperCase()},status:"CLAIMED",claimCount:1,leaseToken:createHash("sha256").update(id+"lease").digest("hex"),claimedAt:new Date(),leaseExpiresAt:new Date(Date.now()+60000)}});
    return {id,r,providerId:channel==="email"?"email-"+r.id:"SM"+createHash("md5").update(r.id).digest("hex")};
  };
  const em=await make(p.id,"email","direct"),sm=await make(p.id,"sms","direct"),wrong=await make(outside.id,"email","outside");
