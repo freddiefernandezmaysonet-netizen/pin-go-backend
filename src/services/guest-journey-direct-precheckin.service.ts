@@ -1,3 +1,4 @@
+import { recoverLegacyDirectPrecheckinFences } from "./guest-journey-direct-precheckin-legacy-recovery.service";
 import { recoverDirectPrecheckinSms } from "./guest-journey-direct-precheckin-sms-lookup.service";
 import type { PrismaClient } from "@prisma/client";
 import { DIRECT_PRECHECKIN_REASON, directPrecheckinScope, directPrecheckinOwnsReservation } from "./guest-journey-direct-precheckin-scope";
@@ -22,6 +23,7 @@ let waitingCursor: string | undefined;
 export async function runDirectPrecheckinOwner(db: PrismaClient, config: GuestJourneyCommunicationsOwnerConfig, now: Date) {
   const scope = directPrecheckinScope(process.env,false);
   if (!scope) return;
+  await recoverLegacyDirectPrecheckinFences(db,now);
   // Retain the receipt-only path while disabling new dispatch during rollback.
   if (directPrecheckinScope(process.env)) {
     await runGuestJourneyCommunicationsOwnerCycle(db,{...config,enabled:true,organizationIds:[scope.organizationId],

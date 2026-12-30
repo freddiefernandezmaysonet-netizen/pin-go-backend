@@ -37,6 +37,8 @@ type SendLoggedEmailArgs = {
   organizationId?: string | null;
 
   retryPayload?: Record<string, unknown>;
+  // Only the exact scoped Legacy PRECHECKIN owner may suppress uncertain retries.
+  legacyPrecheckinFence?: boolean;
 
   send: () => Promise<unknown>;
 };
@@ -141,7 +143,7 @@ async function createMessageLogSafe(args: {
   type: LoggedEmailMessageType;
   to: string;
   subject: string;
-  status: "SENT" | "FAILED";
+  status: "SENT" | "FAILED" | "LEGACY_DELIVERY_UNKNOWN";
   providerMessageId?: string | null;
   error?: string | null;
   reservationId: string;
@@ -239,13 +241,15 @@ export async function sendLoggedEmail(
     };
   } catch (error) {
     const errorMessage = toErrString(error);
+    const failureStatus = args.type === "PRECHECKIN" && args.legacyPrecheckinFence
+      ? "LEGACY_DELIVERY_UNKNOWN" : "FAILED";
 
     await createMessageLogSafe({
       prisma: args.prisma,
       type: args.type,
       to,
       subject: args.subject,
-      status: "FAILED",
+      status: failureStatus,
       providerMessageId: null,
       error: errorMessage,
       reservationId: args.reservationId,
@@ -259,7 +263,7 @@ export async function sendLoggedEmail(
       reservationId: args.reservationId,
       type: args.type,
       channel: "email",
-      status: "FAILED",
+      status: failureStatus,
     });
 
     return {

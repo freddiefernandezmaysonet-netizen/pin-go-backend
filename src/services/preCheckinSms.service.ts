@@ -331,8 +331,12 @@ export async function sendPreCheckinEmail(
         r.preferredLanguage,
     });
 
-  if (process.env.GUEST_JOURNEY_DIRECT_PRECHECKIN_RECEIPTS_ENABLED === "1" && !await (await import("./guest-journey-direct-precheckin-legacy-fence.service.js")).reserveLegacyDirectPrecheckin(prisma,reservationId,"email")) return {ok:true,skipped:true,status:"E7_OWNED" as const};
+  const legacyFence = process.env.GUEST_JOURNEY_DIRECT_PRECHECKIN_RECEIPTS_ENABLED === "1"
+    ? await (await import("./guest-journey-direct-precheckin-legacy-fence.service.js")).claimLegacyDirectPrecheckin(prisma,reservationId,"email")
+    : {allowed:true,fenced:false};
+  if (!legacyFence.allowed) return {ok:true,skipped:true,status:"E7_OWNED" as const};
   return sendLoggedEmail({
+    legacyPrecheckinFence: legacyFence.fenced,
     prisma,
     type: "PRECHECKIN",
     to: r.guestEmail,
@@ -396,6 +400,8 @@ export async function sendPreCheckinSms(
     return { ok: true, skipped: true, status: "E7_OWNED" as const };
   }
   let retryBody: string | null = null;
+  let legacyFenced = false;
+  let legacyClaimPending = false;
   try {
     const existing = await prisma.messageDispatchLog.findFirst({
       where: {
@@ -511,7 +517,13 @@ export async function sendPreCheckinSms(
     });
     retryBody = body;
 
-    if (process.env.GUEST_JOURNEY_DIRECT_PRECHECKIN_RECEIPTS_ENABLED === "1" && !await (await import("./guest-journey-direct-precheckin-legacy-fence.service.js")).reserveLegacyDirectPrecheckin(prisma,reservationId,"sms")) return {ok:true,skipped:true};
+    if (process.env.GUEST_JOURNEY_DIRECT_PRECHECKIN_RECEIPTS_ENABLED === "1") {
+      legacyClaimPending = true;
+      const claim = await (await import("./guest-journey-direct-precheckin-legacy-fence.service.js")).claimLegacyDirectPrecheckin(prisma,reservationId,"sms");
+      legacyClaimPending = false;
+      if (!claim.allowed) return {ok:true,skipped:true};
+      legacyFenced = claim.fenced;
+    }
     const sent = await sendSms(r.guestPhone, body);
 
     await prisma.messageLog.create({
@@ -542,6 +554,9 @@ export async function sendPreCheckinSms(
     return { ok: true };
   } catch (e: any) {
     console.error("[preCheckinSms] failed", e);
+    // A claim error happened before transport. Do not create a retry row that
+    // could bypass a committed but unacknowledged fence.
+    if (legacyClaimPending) return {ok:false,skipped:true,error:"LEGACY_PRECHECKIN_CLAIM_UNCONFIRMED"};
 
     try {
       const r = await prisma.reservation.findUnique({
@@ -569,7 +584,7 @@ export async function sendPreCheckinSms(
               "[PRECHECKIN SMS FAILED BEFORE LOG BODY COULD BE PERSISTED]",
             provider: "twilio",
             providerMessageId: null,
-            status: "FAILED",
+            status: legacyFenced ? "LEGACY_DELIVERY_UNKNOWN" : "FAILED",
             error: e?.message ?? "unknown_error",
             reservationId: r.id,
             propertyId: r.property?.id ?? null,
@@ -587,7 +602,7 @@ export async function sendPreCheckinSms(
         reservationId,
         type: "PRECHECKIN",
         channel: "sms",
-        status: "FAILED",
+        status: legacyFenced ? "LEGACY_DELIVERY_UNKNOWN" : "FAILED",
       },
     });
 
