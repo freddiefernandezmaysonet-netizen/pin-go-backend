@@ -1,0 +1,138 @@
+name: APMS Reservation Readiness Audit Certification
+
+on:
+  pull_request:
+    branches:
+      - review/apms-direct-precheckin-preprod-api-20261229
+    paths:
+      - ".github/workflows/apms-readiness-audit-certification.yml"
+      - "src/apms/reservation-readiness-audit.service.ts"
+      - "src/apms/reservation-readiness-audit.database.test.ts"
+      - "src/apms/mission-control.mapper.ts"
+      - "src/services/reservation-complete-flow-audit.service.ts"
+      - "src/services/cleaning-reassignment-attention.service.ts"
+      - "src/routes/dashboard.properties.route.ts"
+
+permissions:
+  contents: read
+
+jobs:
+  certify-readiness-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/apms_readiness_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: apms_readiness_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d apms_readiness_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify isolated seven-file PR boundary
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          git diff --check "$BASE_SHA"...HEAD
+          python3 - <<'PY'
+          import os
+          import subprocess
+          expected = {
+              ".github/workflows/apms-readiness-audit-certification.yml",
+              "src/apms/reservation-readiness-audit.service.ts",
+              "src/apms/reservation-readiness-audit.database.test.ts",
+              "src/apms/mission-control.mapper.ts",
+              "src/services/reservation-complete-flow-audit.service.ts",
+              "src/services/cleaning-reassignment-attention.service.ts",
+              "src/routes/dashboard.properties.route.ts",
+          }
+          actual = set(subprocess.check_output(
+              ["git", "diff", "--name-only", os.environ["BASE_SHA"] + "...HEAD"],
+              text=True,
+          ).splitlines())
+          if actual != expected:
+              raise SystemExit(f"APMS scope mismatch: unexpected={sorted(actual-expected)} missing={sorted(expected-actual)}")
+          PY
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx prisma validate --schema prisma/schema.prisma
+      - run: npx prisma generate --schema prisma/schema.prisma
+
+      - name: Migrate isolated readiness and cleaner databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx prisma migrate deploy --schema prisma/schema.prisma
+          printf 'CREATE DATABASE cleaner_account_test;\n' | npx prisma db execute --stdin --url 'postgresql://postgres:postgres@127.0.0.1:5432/postgres'
+          DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/cleaner_account_test' npx prisma migrate deploy --schema prisma/schema.prisma
+
+      - name: Compile APMS audit core
+        run: >-
+          npx tsc --noEmit --strict --module preserve --moduleResolution bundler --target esnext --esModuleInterop --skipLibCheck --types node
+          src/apms/reservation-readiness-audit.service.ts
+          src/apms/reservation-readiness-audit.database.test.ts
+          src/services/reservation-complete-flow-audit.service.ts
+          src/services/cleaning-reassignment-attention.service.ts
+          src/apms/mission-control.mapper.ts
+
+      - name: Verify current evidence, immutable history and tenant scope in PostgreSQL
+        shell: bash
+        env:
+          APMS_READINESS_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/apms_readiness_test
+        run: |
+          set -euo pipefail
+          test -n "$APMS_READINESS_TEST_DATABASE_URL"
+          node --import tsx --test --test-concurrency=1 --test-reporter=tap src/apms/reservation-readiness-audit.database.test.ts | tee /tmp/apms-readiness.tap
+          grep -Fx '# pass 2' /tmp/apms-readiness.tap
+          grep -Fx '# skipped 0' /tmp/apms-readiness.tap
+
+      - name: Verify independent cleaning assignments and terminal access in PostgreSQL
+        shell: bash
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/cleaner_account_test
+          CLEANER_ACCOUNT_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/cleaner_account_test
+        run: |
+          set -euo pipefail
+          test -n "$CLEANER_ACCOUNT_TEST_DATABASE_URL"
+          node --import tsx --test --test-concurrency=1 --test-reporter=tap src/services/cleaning-reassignment.database.test.ts | tee /tmp/apms-cleaner.tap
+          grep -Fx '# pass 16' /tmp/apms-cleaner.tap
+          grep -Fx '# skipped 0' /tmp/apms-cleaner.tap
+
+      - name: Verify audit, Mission Control, cancellation and delivery regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --import tsx --test --test-reporter=tap \
+            src/apms/audit-persistence.service.test.ts \
+            src/apms/mission-control-current-state.e12.test.ts \
+            src/apms/mission-control-observational.test.ts \
+            src/apms/mission-control-projection.test.ts \
+            src/apms/mission-control-runtime-health.e13.test.ts \
+            src/services/reservation-complete-flow-cancelled-audit.contract.test.ts \
+            src/services/reservation-complete-flow-provider-delivery.contract.test.ts | tee /tmp/apms-regression.tap
+          grep -Fx '# pass 40' /tmp/apms-regression.tap
+          grep -Fx '# skipped 0' /tmp/apms-regression.tap
