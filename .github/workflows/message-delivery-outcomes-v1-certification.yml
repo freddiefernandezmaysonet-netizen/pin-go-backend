@@ -13,6 +13,8 @@ on:
       - "src/services/message-delivery-receipt-capture*"
       - "src/routes/message-delivery.webhooks.capture.test.ts"
       - "src/routes/message-delivery.webhooks.canary.db.test.ts"
+      - "src/routes/message-delivery.webhooks.direct-precheckin.db.test.ts"
+      - "src/services/guest-journey-direct-precheckin-scope.ts"
       - "src/services/guest-journey-canary-receipt-scope.ts"
       - "src/services/guest-journey-canary-twilio-receipt-lookup*"
       - "src/services/scoped-receipt.db.test.ts"
@@ -133,6 +135,8 @@ jobs:
       - run: npx prisma migrate deploy --schema prisma/schema.prisma
       - name: Verify signed canary ingress with canonical payload
         run: node --import tsx --test src/routes/message-delivery.webhooks.canary.db.test.ts
+      - name: Verify signed normal Direct Booking ingress on preproduction base
+        run: node --import tsx --test src/routes/message-delivery.webhooks.direct-precheckin.db.test.ts
       - name: Verify strictly scoped receipt recovery with canonical payload
         run: node --import tsx --test src/services/scoped-receipt.db.test.ts
       - name: Verify lost SMS receipt recovery by exact provider GET with no send
