@@ -20,6 +20,7 @@ import type {
   AuditStatus,
 } from "../apms/audit-types";
 import { persistAuditEntry } from "../apms/audit-persistence.service";
+import { persistReservationReadinessAudit } from "../apms/reservation-readiness-audit.service";
 import { ensureCleanerNfcAccessForConfirmedCleaning } from "./cleaner-access-autopilot.service";
 import {
   resolveOperationalIssuesForReservation,
@@ -710,7 +711,7 @@ export async function auditReservationCompleteFlow(
       recommendedAction,
     });
 
-    const persisted = await persistAuditEntry(db, auditEntry);
+    const persisted = await persistReservationReadinessAudit(db, auditEntry, null);
 
     return {
       reservationId,
@@ -963,9 +964,7 @@ const guestConfirmationEmailEvidenceRequired =
       where: {
         reservationId: reservation.id,
       },
-      orderBy: {
-        createdAt: "desc",
-      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: {
         id: true,
         propertyId: true,
@@ -1032,9 +1031,10 @@ const guestConfirmationEmailEvidenceRequired =
     db.apmsAuditEntry.findMany({
       where: {
         reservationId: reservation.id,
-        decisionId: {
-          not: decisionId,
-        },
+        NOT: [
+          { decisionId },
+          { decisionId: { startsWith: `${decisionId}:v2:` } },
+        ],
       },
       orderBy: {
         createdAt: "desc",
@@ -1837,6 +1837,17 @@ addCheck(checks, {
   },
 });
 
+  const completedCleaning = latestCleaningConfirmation
+    ? await db.cleaningWork.findFirst({
+        where: {
+          reservationId: reservation.id, confirmationId: latestCleaningConfirmation.id,
+          staffMemberId: latestCleaningConfirmation.staffMemberId,
+          completionConfirmedAt: { not: null }, cancelledAt: null, supersededAt: null,
+        },
+        select: { completionConfirmedAt: true },
+      })
+    : null;
+
   try {
     await reconcilePropertyCleanerAccess(db, reservation.propertyId, undefined, reservation.id);
   } catch (error) {
@@ -1907,8 +1918,11 @@ addCheck(checks, {
       staffAccessGrant
   );
 
+  const cleanerAccessClosed = Boolean(completedCleaning && cleanerNfcOwnershipValid &&
+    cleaningNfcStatus === NfcAssignmentStatus.ENDED &&
+    latestStaffAssignment?.status === StaffAssignmentStatus.COMPLETED);
   let cleanerAccessReady = Boolean(
-    cleanerNfcLifecycleValid ||
+    cleanerAccessClosed || cleanerNfcLifecycleValid ||
       (!cleaningAccessRequired && legacyCleanerAccessReady)
   );
 
@@ -1921,6 +1935,7 @@ addCheck(checks, {
  if (
   cleaningAccessRequired &&
   cleaningConfirmationConfirmed &&
+  !completedCleaning &&
   !cleanerNfcLifecycleValid
 ) {
     cleanerAccessAutopilotResult =
@@ -1994,7 +2009,7 @@ addCheck(checks, {
       ? "Reconcile the accepting cleaner's card. Existing NFC access belongs to another or unmapped card."
       : cleanerWindowError
       ? "Reconcile cleaner access with checkout, offset and the next check-in. The current window is invalid."
-      : cleanerNfcAccessReady
+      : cleanerAccessClosed || cleanerNfcAccessReady
       ? undefined
       : cleanerNfcScheduled
       ? undefined
@@ -2023,6 +2038,8 @@ addCheck(checks, {
       cleaningAccessRequired,
       cleaningNfcEnabled: property.cleaningNfcEnabled,
       
+      cleaningCompletionConfirmedAt: completedCleaning?.completionConfirmedAt ?? null,
+      cleanerAccessClosed,
       cleanerWindowError,
       cleanerOwnershipError,
       cleanerNfcOwnershipValid,
@@ -2180,9 +2197,11 @@ addCheck(checks, {
     recommendedAction,
   });
 
-  const persisted = await persistAuditEntry(db, auditEntry);
-
-  try {
+  const persisted = await persistReservationReadinessAudit(db, auditEntry, {
+    status: reservation.status,
+    confirmationId: latestCleaningConfirmation?.id ?? null,
+    confirmationStatus: latestCleaningConfirmation?.status ?? null,
+  }, async (tx, persisted) => {
     const operationalItems =
       mapReservationCleaningOperationalItems({
         organizationId,
@@ -2214,27 +2233,13 @@ addCheck(checks, {
         cleanerAccessAutopilotEscalated:
           cleanerAccessAutopilotResult?.escalated ?? null,
 
-        decisionId,
+        decisionId: persisted.decisionId,
         sourceAuditEntryId: persisted.id,
-        signalAt: completedAt,
+        signalAt: persisted.completedAt ?? completedAt,
       });
 
-    await persistCleaningAuditAttention(db, operationalItems);
-  } catch (operationalIntelligenceError: any) {
-    console.error(
-      "[RESERVATION_OPERATIONAL_INTELLIGENCE_ERROR]",
-      {
-        reservationId: reservation.id,
-        reservationNumber:
-          reservation.reservationNumber ?? null,
-        decisionId,
-        sourceAuditEntryId: persisted.id,
-        error:
-          operationalIntelligenceError?.message ??
-          operationalIntelligenceError,
-      }
-    );
-  }
+    await persistCleaningAuditAttention(tx, operationalItems);
+  });
 
   return {
     reservationId: reservation.id,
