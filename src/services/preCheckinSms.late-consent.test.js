@@ -64,11 +64,16 @@ function fixture(rows, options = {}) {
     "../channex-messaging/ota-operational-guest.service.js": { deliverOtaOperationalCommunication: async () => options.otaResult ?? null },
     "./ota-guest-external-messaging.policy.js": { isOtaGuestExternalDeliveryBlocked: () => Boolean(options.blockExternal) },
     "./guest-journey-access-communications-bridge.policy.js": { isGuestOperationalSmsEligible },
-    "@prisma/client": {}, "../integrations/twilio/twilio.client": { sendSms: async (to, body) => { sms.push({ to, body }); return { sid: "synthetic-sid" }; } },
+    "@prisma/client": {}, "../integrations/twilio/twilio.client": { sendSms: async (to, body) => { sms.push({ to, body }); if(options.loseSmsAck) throw Error("synthetic acceptance, missing acknowledgement"); return { sid: "synthetic-sid" }; } },
     "./guest-language.service": { resolveGuestLanguage: () => "es", getGuestIntlLocale: () => "es-PR" },
     "./email-delivery.service": { sendLoggedEmail: async () => { emails.push(true); return { status: "SENT" }; } },
     "./organization-guest-email.service": {}, "../lib/mailer": {},
-  });
+    "./guest-journey-direct-precheckin-legacy-fence.service.js": { claimLegacyDirectPrecheckin: async (_db, reservationId, channel) => {
+      if (options.loseClaimAck) throw Error("synthetic claim acknowledgement lost");
+      dispatch.push({reservationId,type:"PRECHECKIN",channel,status:"LEGACY_IN_FLIGHT"});
+      return {allowed:true,fenced:true};
+    } },
+  },{process:{env:options.fenced?{GUEST_JOURNEY_DIRECT_PRECHECKIN_RECEIPTS_ENABLED:"1"}:{}}});
   const run = load(workerFunction + "\nexports.run = processPreCheckinMessages;", {}, {
     GUEST_ARRIVAL_LEAD_MS: 86400000, prisma: db, PaymentState: { PAID: "PAID" }, ReservationStatus: { ACTIVE: "ACTIVE" },
     sendPreCheckinEmail: service.sendPreCheckinEmail, sendPreCheckinSms: service.sendPreCheckinSms,
@@ -179,4 +184,24 @@ test("legacy pre-checkin honors durable E7 ownership after canary shutdown", asy
   await f.service.sendPreCheckinEmail(f.db, "r");
   await f.service.sendPreCheckinSms(f.db, "r", noon);
   assert.equal(f.emails.length + f.sms.length, 0);
+});
+
+test("scoped Legacy SMS loses provider acknowledgement without becoming eligible for generic retry", async () => {
+  const f=fixture([reservation()],{fenced:true,loseSmsAck:true});
+  const first=await f.service.sendPreCheckinSms(f.db,"r",noon);
+  assert.equal(first.ok,false);assert.equal(f.sms.length,1);
+  assert.equal(f.messages.length,1);assert.equal(f.messages[0].status,"LEGACY_DELIVERY_UNKNOWN");
+  assert.equal(f.dispatch.filter(x=>x.channel==="sms"&&x.status==="LEGACY_IN_FLIGHT").length,1);
+  await f.service.sendPreCheckinSms(f.db,"r",noon);assert.equal(f.sms.length,1);
+});
+test("claim interruption before provider cannot create an unguarded retry row", async () => {
+  const f=fixture([reservation()],{fenced:true,loseClaimAck:true});
+  const result=await f.service.sendPreCheckinSms(f.db,"r",noon);
+  assert.equal(result.ok,false);assert.equal(result.error,"LEGACY_PRECHECKIN_CLAIM_UNCONFIRMED");
+  assert.equal(f.sms.length,0);assert.equal(f.messages.length,0);
+});
+test("ordinary Legacy SMS failure retains existing retry status",async()=>{
+  const f=fixture([reservation()],{loseSmsAck:true});
+  await f.service.sendPreCheckinSms(f.db,"r",noon);
+  assert.equal(f.sms.length,1);assert.equal(f.messages[0].status,"FAILED");
 });

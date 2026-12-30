@@ -424,13 +424,13 @@ async function processPreCheckinMessages(
                 guestEmail: {
                   not: null,
                 },
-                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "email", status: { in: ["SENT", "E7_OWNED"] } } },
+                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "email", status: { in: ["SENT", "E7_OWNED", "LEGACY_IN_FLIGHT"] } } },
               },
               {
                 guestPhone: {
                   not: null,
                 },
-                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "sms", status: { in: ["SENT", "E7_OWNED"] } } },
+                messageDispatchLogs: { none: { type: "PRECHECKIN", channel: "sms", status: { in: ["SENT", "E7_OWNED", "LEGACY_IN_FLIGHT"] } } },
               },
             ],
           },
