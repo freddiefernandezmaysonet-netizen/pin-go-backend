@@ -64,24 +64,32 @@ function isReservationCompleteFlowAuditEntryV1(entry: AuditEntry) {
 }
 
 function getActiveOperationalAuditEntriesV1(auditEntries: AuditEntry[]) {
-  const latestReservationCompleteFlowAt = auditEntries
-    .filter(isReservationCompleteFlowAuditEntryV1)
-    .reduce(
-      (latestTimestamp, entry) =>
-        Math.max(latestTimestamp, getAuditTimestampV1(entry)),
-      0
-    );
-
-  if (latestReservationCompleteFlowAt <= 0) {
-    return auditEntries;
+  const latest = new Map<string, AuditEntry>();
+  const reservationId = (entry: AuditEntry) => {
+    const meta = getAuditMetadataValueV1(entry, "reservationId");
+    return typeof meta === "string" && meta.trim() ? meta.trim()
+      : entry.entityType === "RESERVATION" && entry.entityId ? entry.entityId : null;
+  };
+  const newer = (a: AuditEntry, b: AuditEntry) => {
+    // Normal readiness revisions have a monotonically ordered ID; other
+    // historical audit types retain their recorded timestamp ordering.
+    const root = "reservation-complete-flow:" + reservationId(a);
+    const normal = (e: AuditEntry) => e.decisionId === root || e.decisionId.startsWith(root + ":v2:");
+    if (normal(a) && normal(b)) return a.decisionId > b.decisionId;
+    const delta = getAuditTimestampV1(a) - getAuditTimestampV1(b);
+    return delta > 0 || (delta === 0 && a.decisionId > b.decisionId);
+  };
+  for (const entry of auditEntries) {
+    if (!isReservationCompleteFlowAuditEntryV1(entry)) continue;
+    const id = reservationId(entry);
+    if (!id) continue;
+    const current = latest.get(id);
+    if (!current || newer(entry, current)) latest.set(id, entry);
   }
-
-  return auditEntries.filter((entry) => {
-    if (!isReservationCompleteFlowAuditEntryV1(entry)) {
-      return true;
-    }
-
-    return getAuditTimestampV1(entry) >= latestReservationCompleteFlowAt;
+  return auditEntries.filter(entry => {
+    if (!isReservationCompleteFlowAuditEntryV1(entry)) return true;
+    const id = reservationId(entry);
+    return !id || latest.get(id) === entry;
   });
 }
 

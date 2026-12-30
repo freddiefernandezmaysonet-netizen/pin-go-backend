@@ -23,6 +23,7 @@ import { MARKET_SEASON_CATALOG } from "../data/market-season-catalog";
 import { provisionProperty } from "../services/property-provisioning.service";
 import { applyDefaultHolidayPricingForProperty } from "../services/holiday-pricing-template.service";
 import { createMissionControlSnapshotFromAuditEntries } from "../apms/mission-control.mapper";
+import { readCurrentReservationReadinessAudits } from "../apms/reservation-readiness-audit.service";
 import type {
   GuestJourneyEngineMetrics,
 } from "../apms/mission-control-types";
@@ -57,16 +58,16 @@ import stripe from "../billing/stripe";
 import {requireOrgAdmin} from "../middleware/requireOrgAdmin";
 import {createManualPaymentRouter,manualPaymentFeatureEnabled,manualPaymentHostEligible} from "./dashboard.manual-payment.routes";
 import {canonicalManualPaymentPorts} from "../services/manual-reservation-payment.canonical";
-import {manualStripeLiveMode,runtimeManualPaymentNotice,manualPaymentManagementEnabled} from "../services/manual-reservation-payment.runtime";
+import {manualStripeLiveMode,runtimeManualPaymentNotice} from "../services/manual-reservation-payment.runtime";
 
 export const dashboardPropertiesRouter = Router();
 
 // Feature remains disabled by default. New route registration is independent
 // of the existing manual reservation, calendar, and distribution routes.
-if(manualPaymentManagementEnabled()){
+if(manualPaymentFeatureEnabled()){
   dashboardPropertiesRouter.use(createManualPaymentRouter({
     prisma,ports:canonicalManualPaymentPorts,stripe,auth:requireAuth,admin:requireOrgAdmin,
-    enabled:manualPaymentFeatureEnabled,managementEnabled:manualPaymentManagementEnabled,live:manualStripeLiveMode(),
+    enabled:manualPaymentFeatureEnabled,live:manualStripeLiveMode(),
     appOrigin:"https://app.pin-ngo.com/",now:()=>new Date(),
     calculate:calculateDirectBookingPricing,policy:buildCancellationPolicySnapshot,
     sendNotice:runtimeManualPaymentNotice(),
@@ -494,23 +495,14 @@ dashboardPropertiesRouter.get(
         });
       }
 
-      let manualStripePaymentEnabled=false,manualStripePaymentManagementEnabled=false;
-      if(property.status==="ACTIVE"&&manualPaymentHostEligible(user.role)){
-        if(manualPaymentFeatureEnabled()){
-          const org=await prisma.organization.findUnique({where:{id:orgId},select:{stripeConnectAccountId:true,stripeConnectChargesEnabled:true}});
-          manualStripePaymentEnabled=!!org?.stripeConnectAccountId&&org.stripeConnectChargesEnabled;
-        }
-        // Do not expose an empty provider-management panel to unrelated properties.
-        // Recovery remains usable even if Stripe disables new charges on the host account.
-        manualStripePaymentManagementEnabled=manualStripePaymentEnabled;
-        if(!manualStripePaymentManagementEnabled&&manualPaymentManagementEnabled()){
-          const [existing]=await prisma.$queryRawUnsafe<{present:boolean}[]>('SELECT EXISTS (SELECT 1 FROM "ManualReservationPaymentRequest" WHERE "organizationId"=$1 AND "propertyId"=$2) AS present',orgId,property.id);
-          manualStripePaymentManagementEnabled=existing?.present===true;
-        }
+      let manualStripePaymentEnabled=false;
+      if(manualPaymentFeatureEnabled()&&property.status==="ACTIVE"&&manualPaymentHostEligible(user.role)){
+        const org=await prisma.organization.findUnique({where:{id:orgId},select:{stripeConnectAccountId:true,stripeConnectChargesEnabled:true}});
+        manualStripePaymentEnabled=!!org?.stripeConnectAccountId&&org.stripeConnectChargesEnabled;
       }
       return res.json({
         ok: true,
-        item: {...property,manualStripePaymentEnabled,manualStripePaymentManagementEnabled},
+        item: {...property,manualStripePaymentEnabled},
       });
     } catch (error: any) {
       console.error("GET /api/dashboard/properties/:id error", error);
@@ -2185,6 +2177,9 @@ dashboardPropertiesRouter.get(
         })
         .slice(0, 10);
 
+      const currentReservationReadiness = await readCurrentReservationReadinessAudits(
+        prisma, orgId, property.id, today
+      );
       const auditEntriesByDecisionId = new Map<string, AuditEntry>();
 
       for (const auditEntry of [
@@ -2192,6 +2187,7 @@ dashboardPropertiesRouter.get(
           mapPersistedAuditRowToAuditEntry
         ),
         ...persistedNonRevenueAuditEntries,
+        ...currentReservationReadiness.map(mapPersistedAuditRowToAuditEntry),
       ]) {
         if (!auditEntriesByDecisionId.has(auditEntry.decisionId)) {
           auditEntriesByDecisionId.set(

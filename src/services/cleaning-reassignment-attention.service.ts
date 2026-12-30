@@ -10,8 +10,8 @@ type Turnover = {
 };
 
 /** Older reservation-audit snapshots must not replace a committed withdrawal outcome. */
-export async function persistCleaningAuditAttention(db: PrismaClient, items: UpsertOperationalIssueInput[]) {
-  await db.$transaction(async tx => {
+export async function persistCleaningAuditAttention(db: PrismaClient | Prisma.TransactionClient, items: UpsertOperationalIssueInput[]) {
+  const persist = async (tx: Prisma.TransactionClient) => {
     for (const item of items) {
       if (item.operationalKey.startsWith("CLEANING_CONFIRMATION:")) {
         await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", item.operationalKey);
@@ -27,9 +27,19 @@ export async function persistCleaningAuditAttention(db: PrismaClient, items: Ups
         });
         if (existing && ["CLEANING_BACKUPS_EXHAUSTED", "CLEANING_OFFER_SUPERSEDED"].includes(existing.issueCode)) continue;
       }
+      // Replaying the same immutable audit must not change resolution times
+      // or generate additional workflow transitions.
+      const current = await tx.operationalIssue.findUnique({
+        where: { operationalKey: item.operationalKey },
+        select: { sourceAuditEntryId: true, issueCode: true, workflowState: true },
+      });
+      if (item.sourceAuditEntryId && current?.sourceAuditEntryId === item.sourceAuditEntryId &&
+          current.issueCode === item.issueCode && current.workflowState === item.workflowState) continue;
       await upsertOperationalIssue(tx, item);
     }
-  });
+  };
+  if ("$transaction" in db) await db.$transaction(persist);
+  else await persist(db);
 }
 
 /** Reuses the canonical offer key so the reservation audit cannot create a second host issue. */
