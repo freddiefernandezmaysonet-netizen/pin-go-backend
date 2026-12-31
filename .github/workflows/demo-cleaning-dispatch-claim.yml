@@ -1,0 +1,46 @@
+name: Demo cleaning dispatch claim
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/services/internal-demo-cleaning-dispatch.db.test.ts'
+      - 'src/services/internal-demo-message.service.ts'
+      - 'src/services/cleaning-confirmation-dispatch.service.ts'
+      - '.github/workflows/demo-cleaning-dispatch-claim.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pingo_demo_cleaning_dispatch_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pingo_demo_cleaning_dispatch_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_demo_cleaning_dispatch_test
+      DEMO_CLEANING_DISPATCH_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pingo_demo_cleaning_dispatch_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Require isolated test database
+        run: |
+          node -e 'const a=require("node:assert/strict"),u=new URL(process.env.DATABASE_URL);a.equal(process.env.NODE_ENV,"test");a.equal(process.env.DATABASE_URL,process.env.DEMO_CLEANING_DISPATCH_TEST_DATABASE_URL);a.equal(u.hostname,"127.0.0.1");a.equal(u.pathname,"/pingo_demo_cleaning_dispatch_test");a.equal(u.search,"");'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install prisma generate --schema ./prisma
+      - run: npx --no-install prisma migrate deploy --schema ./prisma
+      - name: Verify demo message preparation and provider boundary
+        run: timeout 150s node --import tsx --test --test-reporter=tap src/services/internal-demo-cleaning-dispatch.db.test.ts
+      - name: Cleaning dispatch and recovery regressions
+        run: node --import tsx --test src/services/cleaning-confirmation-batch.audit.test.ts src/services/cleaning-confirmation-hours.audit.test.ts src/services/cleaning-confirmation-sms-cost-optimization.test.ts src/services/internal-demo-cleaning-recovery.service.test.ts src/services/cleaning-recovery-policy.service.test.ts
