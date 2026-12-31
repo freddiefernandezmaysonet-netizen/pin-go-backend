@@ -84,6 +84,11 @@ export async function processOtaOperationalCommunications(
             const result = await deliver(
               prisma, r.id, type, { env, now },
             );
+            // A previously accepted, unversioned optional invitation is not
+            // evidence that the current link was sent. Withhold blind resend
+            // without counting it as a delivery or opening a new host task.
+            if (type === "GUEST_APP_ACTIVATION" && result?.skipped &&
+                result.error === "OTA_OPERATIONAL_GUEST_APP_LEGACY_ACCEPTED_UNVERSIONED") continue;
             if (result?.ok) {
               accepted++;
               if (type === "GUEST_ACCESS_PASSCODE") accessAccepted = true;
