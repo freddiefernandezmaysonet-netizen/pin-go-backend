@@ -13,15 +13,16 @@ export function configuredCanaryScope(env: NodeJS.ProcessEnv, channel: "email"|"
     !!scope.reservationId && scope.reservationId === env.GUEST_JOURNEY_CANARY_RESERVATION_ID &&
     isCanaryMessageId(scope.messageLogId) && !!to && to === recipient;
 }
-export function extractResendCanaryTag(event: unknown): {messageId: string|null; recipient: string|null} {
+export function extractResendCanaryTag(event: unknown): {messageId: string|null; recipient: string|null; tagged: boolean} {
   const data = (event as {data?: unknown})?.data as {tags?: unknown;to?: unknown}|undefined;
   const tags = data?.tags;
-  const id = tags && typeof tags === "object" && !Array.isArray(tags) ?
-    (tags as Record<string,unknown>)[CANARY_EMAIL_TAG] : null;
+  const tagged = !!tags && typeof tags === "object" && !Array.isArray(tags) &&
+    Object.prototype.hasOwnProperty.call(tags, CANARY_EMAIL_TAG);
+  const id = tagged ? (tags as Record<string,unknown>)[CANARY_EMAIL_TAG] : null;
   const to = data?.to;
-  return {messageId:isCanaryMessageId(id)?id:null,recipient:Array.isArray(to)&&to.length===1&&typeof to[0]==="string"?to[0]:null};
+  return {tagged,messageId:isCanaryMessageId(id)?id:null,recipient:Array.isArray(to)&&to.length===1&&typeof to[0]==="string"?to[0]:null};
 }
-// On the dedicated, authenticated callback route only. Does not retain raw event data.
+// Only after signature verification on the dedicated or explicitly enabled shared route. Does not retain raw event data.
 export async function isScopedCanaryReceiptAllowed(db: PrismaClient, env: NodeJS.ProcessEnv,
   channel: "email"|"sms", messageLogId: string, recipient: string, outcome: ProviderDeliveryOutcome) {
   const scope={organizationId:env.GUEST_JOURNEY_CANARY_ORGANIZATION_ID??"",propertyId:env.GUEST_JOURNEY_CANARY_PROPERTY_ID??"",
