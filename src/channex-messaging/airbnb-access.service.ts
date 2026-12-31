@@ -1,3 +1,4 @@
+import { otaGuestAppInvitationReceiptId, readOtaGuestAppInvitationReceipt } from "./ota-guest-app-invitation-receipt.js";
 import { otaPrecheckinReceiptId, readOtaPrecheckinReceipt } from "./ota-precheckin-receipt.js";
 import { GUEST_ARRIVAL_LEAD_MS } from "../services/guest-arrival-window.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -42,8 +43,16 @@ export async function deliverAirbnbCommunication(
   if (type === "GUEST_ACCESS_PASSCODE" && (!grant || r.guestAccessReleaseStatus !== "RELEASED" || !r.guestAccessReleasedAt)) return fail("AIRBNB_ACCESS_NOT_RELEASED");
   const scope = { ...r, organizationId: r.property.organizationId };
   const precheckinScope = { organizationId: scope.organizationId, propertyId: scope.propertyId, id: r.id, externalId: r.externalId, checkIn: r.checkIn, checkOut: r.checkOut, provider: "AIRBNB" as const };
-  const receiptId = type === "PRECHECKIN" ? otaPrecheckinReceiptId(precheckinScope) : airbnbDeliveryId({ ...scope, type, accessGrantId: grant?.id ?? null, accessCodeHash: grant?.secureAccessCode?.accessCodeHash ?? null });
-  if (type === "PRECHECKIN") {
+  const guestAppUrl = type === "GUEST_APP_ACTIVATION" ? guestAppActivationUrl(r, now, env) : null;
+  if (type === "GUEST_APP_ACTIVATION" && (!guestAppUrl || r.guestAccessReleaseStatus !== "RELEASED" || now >= r.checkOut))
+    return fail("OTA_OPERATIONAL_GUEST_APP_LINK_UNAVAILABLE");
+  const invitationScope = precheckinScope;
+  const receiptId = guestAppUrl ? otaGuestAppInvitationReceiptId(invitationScope, guestAppUrl) : type === "PRECHECKIN" ? otaPrecheckinReceiptId(precheckinScope) : airbnbDeliveryId({ ...scope, type, accessGrantId: grant?.id ?? null, accessCodeHash: grant?.secureAccessCode?.accessCodeHash ?? null });
+  if (guestAppUrl) {
+    const receipt = await readOtaGuestAppInvitationReceipt(prisma, invitationScope, guestAppUrl);
+    if (receipt === "LEGACY_ACCEPTED") return { ok: false, status: "FAILED", skipped: true, error: "OTA_OPERATIONAL_GUEST_APP_LEGACY_ACCEPTED_UNVERSIONED" };
+    if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
+  } else if (type === "PRECHECKIN") {
     const receipt = await readOtaPrecheckinReceipt(prisma, precheckinScope);
     if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
   } else {
@@ -51,9 +60,6 @@ export async function deliverAirbnbCommunication(
     if (prior) return prior.status === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
   }
 
-  const guestAppUrl = type === "GUEST_APP_ACTIVATION" ? guestAppActivationUrl(r, now, env) : null;
-  if (type === "GUEST_APP_ACTIVATION" && (!guestAppUrl || r.guestAccessReleaseStatus !== "RELEASED" || now >= r.checkOut))
-    return fail("OTA_OPERATIONAL_GUEST_APP_LINK_UNAVAILABLE");
   const config = resolveOtaConnectionCenterConfig(env);
   if (!config.enabled && !options.request) return fail("AIRBNB_TRANSPORT_DISABLED");
   const request = options.request ?? (config.enabled ? createInboxHttpRequest({ apiOrigin: config.provider.apiOrigin, apiKey: config.provider.apiKey }) : null);
@@ -92,7 +98,11 @@ export async function deliverAirbnbCommunication(
       ...(code ? { code, unlockKey: grant?.unlockKey ?? "#" } : {}),
     });
     if (text.length > 5000) return fail("AIRBNB_MESSAGE_TOO_LONG");
-    if (type === "PRECHECKIN") {
+    if (guestAppUrl) {
+      const receipt = await readOtaGuestAppInvitationReceipt(prisma, invitationScope, guestAppUrl);
+      if (receipt === "LEGACY_ACCEPTED") return { ok: false, status: "FAILED", skipped: true, error: "OTA_OPERATIONAL_GUEST_APP_LEGACY_ACCEPTED_UNVERSIONED" };
+      if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
+    } else if (type === "PRECHECKIN") {
       const receipt = await readOtaPrecheckinReceipt(prisma, precheckinScope);
       if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
     }
