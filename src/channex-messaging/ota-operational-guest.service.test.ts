@@ -51,6 +51,11 @@ function fixture(source = "BookingCom") {
     distributionProperty: { findFirst: async () => ({ externalPropertyId: remote }) },
     messageLog: {
       findUnique: async ({ where }: any) => receipts.get(where.id) ?? null,
+      findMany: async ({ where }: any) => [...receipts.values()].filter(row =>
+        row.organizationId === where.organizationId && row.propertyId === where.propertyId &&
+        row.reservationId === where.reservationId && row.channel === where.channel &&
+        row.provider === where.provider && row.communicationType === where.communicationType &&
+        where.OR.some((q: any) => row.id.startsWith(q.id.startsWith))),
       create: async ({ data }: any) => {
         if (receipts.has(data.id)) {
           throw new Prisma.PrismaClientKnownRequestError("duplicate", {
@@ -291,3 +296,149 @@ for (const source of ["Airbnb", "BookingCom"]) {
     assert.equal(f.posts, 2);
   });
 }
+
+// Laboratory only: no real provider, reservation, or credentials.
+for (const source of ["Airbnb", "BookingCom"]) {
+  for (const lang of ["es", "en"]) {
+    for (const outcome of ["accepted", "unknown"]) {
+      test(`${source} ${lang} ${outcome}: checkout-only revision cannot cause a second identical arrival message`, async () => {
+        const f = fixture(source);
+        f.reservation.preferredLanguage = lang;
+        f.reservation.checkIn = new Date(+now + 12 * 3600000);
+        f.reservation.checkOut = new Date(+now + 36 * 3600000);
+        f.failPost = outcome === "unknown";
+        const initial = await f.send("PRECHECKIN");
+        assert.equal(initial?.ok, outcome === "accepted");
+        assert.equal(f.posts, 1);
+        f.failPost = false;
+        f.reservation.checkOut = new Date(+f.reservation.checkOut + 24 * 3600000);
+        const revision = await f.send("PRECHECKIN");
+        await f.send("PRECHECKIN");
+        assert.ok(f.sentTexts.every(text => text === f.sentTexts[0]));
+        assert.equal(f.posts, 1, `Duplicate transport attempts (${outcome}), same arrival, changed checkout only; result ${revision?.status}, receipts ${f.receipts.size}`);
+      });
+    }
+    test(`${source} ${lang}: revised arrival time sends materially different updated text once`, async () => {
+      const f = fixture(source);
+      f.reservation.preferredLanguage = lang;
+      f.reservation.checkIn = new Date(+now + 12 * 3600000);
+      f.reservation.checkOut = new Date(+now + 36 * 3600000);
+      assert.equal((await f.send("PRECHECKIN"))?.ok, true);
+      f.reservation.checkIn = new Date(+f.reservation.checkIn + 2 * 3600000);
+      assert.equal((await f.send("PRECHECKIN"))?.ok, true);
+      await f.send("PRECHECKIN");
+      assert.equal(f.posts, 2);
+      assert.notEqual(f.sentTexts[0], f.sentTexts[1]);
+    });
+  }
+}
+
+const canary = {
+  ...env, CHANNEX_AIRBNB_ACCESS_ENABLED: "true",
+  CHANNEX_AIRBNB_ACCESS_ORGANIZATION_IDS: "org",
+  CHANNEX_AIRBNB_ACCESS_PROPERTY_IDS: "prop",
+  CHANNEX_AIRBNB_ACCESS_RESERVATION_IDS: "res",
+};
+for (const outcome of ["accepted","unknown"]) {
+  test(`Airbnb scoped legacy canary ${outcome}: checkout-only revision cannot cause second arrival send`, async () => {
+    const f = fixture("Airbnb");
+    f.failPost = outcome === "unknown";
+    assert.equal((await f.send("PRECHECKIN", canary))?.ok,outcome === "accepted");
+    f.failPost = false;
+    f.reservation.checkOut = new Date(+f.reservation.checkOut + 24*3600000);
+    await f.send("PRECHECKIN", canary);
+    assert.ok(f.sentTexts.every(t => t === f.sentTexts[0]));
+    assert.equal(f.posts, 1);
+  });
+}
+for (const source of ["Airbnb","BookingCom"]) {
+  test(`${source}: old access window cannot be sent after change; corrected access window is materially different`, async () => {
+    const f = fixture(source);
+    assert.equal((await f.send("GUEST_ACCESS_PASSCODE"))?.ok,true);
+    f.reservation.checkOut = new Date(+f.reservation.checkOut + 24*3600000);
+    assert.equal((await f.send("GUEST_ACCESS_PASSCODE"))?.error,"OTA_OPERATIONAL_ACCESS_NOT_RELEASED");
+    assert.equal(f.posts, 1);
+    f.reservation.accessGrants[0].endsAt = f.reservation.checkOut;
+    f.reservation.accessGrants[0].secureAccessCode.endDate = BigInt(+f.reservation.checkOut);
+    assert.equal((await f.send("GUEST_ACCESS_PASSCODE"))?.ok,true);
+    await f.send("GUEST_ACCESS_PASSCODE");
+    assert.equal(f.posts, 2);
+    assert.notEqual(f.sentTexts[0],f.sentTexts[1]);
+  });
+}
+
+import { createHash } from "node:crypto";
+function legacyArrivalReceipt(f: ReturnType<typeof fixture>, legacy: "general" | "canary", status: string | null) {
+  const r = f.reservation;
+  const prefix = legacy === "general" ? "otacomm_" : "abcomm_";
+  const scope = [r.property.organizationId, r.propertyId, r.id, r.externalId];
+  const provider = r.source === "Airbnb" ? "AIRBNB" : "BOOKING_COM";
+  const id = prefix + createHash("sha256").update(JSON.stringify([
+    ...scope, ...(legacy === "general" ? [provider] : []), "PRECHECKIN",
+    r.checkIn.toISOString(), r.checkOut.toISOString(), null, null,
+  ])).digest("hex");
+  f.receipts.set(id, { id, organizationId: r.property.organizationId, propertyId: r.propertyId,
+    reservationId: r.id, channel: "channex", provider: "channex", communicationType: "PRECHECKIN", status });
+  return id;
+}
+for (const mode of ["general","canary"] as const) for (const status of ["SENT","CHANNEX_UNKNOWN","AIRBNB_SENDING",null]) {
+  test(`upgrade: ${mode} ${status} legacy receipt does not resend across route or checkout changes`, async () => {
+    const f = fixture("Airbnb"); const id = legacyArrivalReceipt(f,mode,status);
+    const first = await f.send("PRECHECKIN", mode === "general" ? canary : env);
+    assert.equal(first?.ok,status === "SENT");
+    if (status === "SENT") assert.equal(first?.replayed,true);
+    f.reservation.checkOut = new Date(+f.reservation.checkOut + 86400000);
+    assert.equal((await f.send("PRECHECKIN",canary))?.ok,false);
+    assert.equal((await f.send("PRECHECKIN",env))?.ok,false);
+    assert.equal(f.posts,0);
+    assert.equal(f.receipts.size,1);
+    assert.equal(f.receipts.get(id).status,status);
+  });
+}
+test("Booking.com upgrade: legacy exact receipt replays; altered checkout requires reconciliation without sending",async()=>{
+  const f=fixture("BookingCom");legacyArrivalReceipt(f,"general","SENT");
+  assert.equal((await f.send("PRECHECKIN"))?.replayed,true);
+  f.reservation.checkOut=new Date(+f.reservation.checkOut+86400000);
+  assert.equal((await f.send("PRECHECKIN"))?.error,"OTA_OPERATIONAL_SEND_OUTCOME_UNKNOWN");
+  assert.equal(f.posts,0);
+});
+test("unrelated prior delivery cannot suppress current new arrival",async()=>{
+  const f=fixture("Airbnb");const id=legacyArrivalReceipt(f,"general","SENT");
+  const row=f.receipts.get(id); row.organizationId="other-org";
+  // Different organization uses a different durable id, not an impossible collision.
+  f.receipts.delete(id);f.receipts.set("otacomm_other_scope",{...row,id:"otacomm_other_scope"});
+  assert.equal((await f.send("PRECHECKIN",canary))?.ok,true);
+  assert.equal(f.posts,1);
+});
+for (const status of ["accepted","unknown"]) test(`new identical-arrival receipt is shared on concurrent general/canary route change: ${status}`,async()=>{
+  const f=fixture("Airbnb");f.failPost=status==="unknown";
+  await Promise.all(Array.from({length:12},(_,i)=>f.send("PRECHECKIN",i%2===0?env:canary)));
+  assert.equal(f.posts,1);
+  assert.equal(f.receipts.size,1);
+  f.failPost=false;
+  f.reservation.checkOut=new Date(+f.reservation.checkOut+86400000);
+  await f.send("PRECHECKIN",canary);await f.send("PRECHECKIN",env);
+  assert.equal(f.posts,1);
+});
+test("precheckin receipt does not suppress checkout reminder or access release",async()=>{
+  const f=fixture("Airbnb");assert.equal((await f.send("PRECHECKIN"))?.ok,true);
+  assert.equal((await f.send("GUEST_ACCESS_PASSCODE"))?.ok,true);
+  // New dates with an invalid grant must still fail, then updated grant can send.
+  f.reservation.checkOut=new Date(+f.reservation.checkOut+86400000);
+  assert.equal((await f.send("GUEST_ACCESS_PASSCODE"))?.error,"OTA_OPERATIONAL_ACCESS_NOT_RELEASED");
+  f.reservation.accessGrants[0].endsAt=f.reservation.checkOut;
+  f.reservation.accessGrants[0].secureAccessCode.endDate=BigInt(+f.reservation.checkOut);
+  assert.equal((await f.send("GUEST_ACCESS_PASSCODE"))?.ok,true);
+  assert.equal(f.posts,3);
+});
+test("checkout reminder has its original independent receipt and timing gate",async()=>{
+  const f=fixture("BookingCom");
+  assert.equal((await f.send("PRECHECKIN"))?.ok,true);
+  assert.equal((await f.send("CHECKOUT"))?.ok,false);
+  f.reservation.checkIn=new Date(+now-24*3600000);
+  f.reservation.checkOut=new Date(+now-60000);
+  assert.equal((await f.send("CHECKOUT"))?.ok,true);
+  assert.equal((await f.send("CHECKOUT"))?.replayed,true);
+  assert.equal(f.posts,2);
+  assert.ok([...f.receipts.keys()].some(id=>id.startsWith("otacomm_")));
+});
