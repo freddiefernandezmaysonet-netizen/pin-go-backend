@@ -1,3 +1,4 @@
+import { otaPrecheckinReceiptId, readOtaPrecheckinReceipt } from "./ota-precheckin-receipt.js";
 import { GUEST_ARRIVAL_LEAD_MS } from "../services/guest-arrival-window.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
@@ -40,9 +41,16 @@ export async function deliverAirbnbCommunication(
   const grant = type === "GUEST_ACCESS_PASSCODE" && grants.length === 1 ? grants[0] : undefined;
   if (type === "GUEST_ACCESS_PASSCODE" && (!grant || r.guestAccessReleaseStatus !== "RELEASED" || !r.guestAccessReleasedAt)) return fail("AIRBNB_ACCESS_NOT_RELEASED");
   const scope = { ...r, organizationId: r.property.organizationId };
-  const receiptId = airbnbDeliveryId({ ...scope, type, accessGrantId: grant?.id ?? null, accessCodeHash: grant?.secureAccessCode?.accessCodeHash ?? null });
-  const prior = await prisma.messageLog.findUnique({ where: { id: receiptId } });
-  if (prior) return prior.status === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
+  const precheckinScope = { organizationId: scope.organizationId, propertyId: scope.propertyId, id: r.id, externalId: r.externalId, checkIn: r.checkIn, checkOut: r.checkOut, provider: "AIRBNB" as const };
+  const receiptId = type === "PRECHECKIN" ? otaPrecheckinReceiptId(precheckinScope) : airbnbDeliveryId({ ...scope, type, accessGrantId: grant?.id ?? null, accessCodeHash: grant?.secureAccessCode?.accessCodeHash ?? null });
+  if (type === "PRECHECKIN") {
+    const receipt = await readOtaPrecheckinReceipt(prisma, precheckinScope);
+    if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
+  } else {
+    const prior = await prisma.messageLog.findUnique({ where: { id: receiptId } });
+    if (prior) return prior.status === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
+  }
+
   const guestAppUrl = type === "GUEST_APP_ACTIVATION" ? guestAppActivationUrl(r, now, env) : null;
   if (type === "GUEST_APP_ACTIVATION" && (!guestAppUrl || r.guestAccessReleaseStatus !== "RELEASED" || now >= r.checkOut))
     return fail("OTA_OPERATIONAL_GUEST_APP_LINK_UNAVAILABLE");
@@ -84,6 +92,10 @@ export async function deliverAirbnbCommunication(
       ...(code ? { code, unlockKey: grant?.unlockKey ?? "#" } : {}),
     });
     if (text.length > 5000) return fail("AIRBNB_MESSAGE_TOO_LONG");
+    if (type === "PRECHECKIN") {
+      const receipt = await readOtaPrecheckinReceipt(prisma, precheckinScope);
+      if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true } : fail("AIRBNB_SEND_OUTCOME_UNKNOWN");
+    }
     try {
       await prisma.messageLog.create({ data: {
         id: receiptId, channel: "channex", provider: "channex", to: thread.id, status: "AIRBNB_SENDING",

@@ -1,3 +1,4 @@
+import { otaPrecheckinReceiptId, readOtaPrecheckinReceipt } from "./ota-precheckin-receipt.js";
 import { GUEST_ARRIVAL_LEAD_MS } from "../services/guest-arrival-window.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -96,17 +97,21 @@ export async function deliverOtaOperationalCommunication(
     return failure("OTA_OPERATIONAL_ACCESS_NOT_RELEASED");
 
   const scope = { organizationId: r.property.organizationId, propertyId: r.propertyId };
-  const receiptId = "otacomm_" + createHash("sha256").update(JSON.stringify([
+  const precheckinScope = { ...scope, id: r.id, externalId: r.externalId, checkIn: r.checkIn, checkOut: r.checkOut, provider };
+  const receiptId = type === "PRECHECKIN" ? otaPrecheckinReceiptId(precheckinScope) : "otacomm_" + createHash("sha256").update(JSON.stringify([
     scope.organizationId, scope.propertyId, r.id, r.externalId,
     provider, type, r.checkIn.toISOString(), r.checkOut.toISOString(),
     type === "GUEST_ACCESS_PASSCODE" ? grant?.id : null,
     type === "GUEST_ACCESS_PASSCODE" ? grant?.secureAccessCode?.accessCodeHash : null,
     ...(verification ? [verification.challengeId] : []),
   ])).digest("hex");
-  const prior = await prisma.messageLog.findUnique({ where: { id: receiptId } });
-  if (prior) return prior.status === "SENT"
-    ? { ok: true, status: "SENT", replayed: true }
-    : failure("OTA_OPERATIONAL_SEND_OUTCOME_UNKNOWN");
+  if (type === "PRECHECKIN") {
+    const receipt = await readOtaPrecheckinReceipt(prisma, precheckinScope);
+    if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true } : failure("OTA_OPERATIONAL_SEND_OUTCOME_UNKNOWN");
+  } else {
+    const prior = await prisma.messageLog.findUnique({ where: { id: receiptId } });
+    if (prior) return prior.status === "SENT" ? { ok: true, status: "SENT", replayed: true } : failure("OTA_OPERATIONAL_SEND_OUTCOME_UNKNOWN");
+  }
 
   const guestAppUrl = type === "GUEST_APP_ACTIVATION" ? guestAppActivationUrl(r, now, env) : null;
   if (type === "GUEST_APP_ACTIVATION" && (!guestAppUrl || r.guestAccessReleaseStatus !== "RELEASED" || now >= r.checkOut))
@@ -188,6 +193,11 @@ export async function deliverOtaOperationalCommunication(
       return failure("OTA_OPERATIONAL_MESSAGE_INVALID");
 
     stage = "RECEIPT_CREATE";
+    if (type === "PRECHECKIN") {
+      const receipt = await readOtaPrecheckinReceipt(prisma, precheckinScope);
+      if (receipt) return receipt === "SENT" ? { ok: true, status: "SENT", replayed: true }
+        : failure("OTA_OPERATIONAL_SEND_OUTCOME_UNKNOWN");
+    }
     try {
       await prisma.messageLog.create({
         data: {

@@ -1,0 +1,71 @@
+name: APMS QA OTA pre-check-in receipt
+on:
+  pull_request:
+    branches: [review/apms-direct-precheckin-legacy-fence-20261229]
+permissions:
+  contents: read
+jobs:
+  precheckin-receipt-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pingo_lab
+          POSTGRES_PASSWORD: pingo_lab_only
+          POSTGRES_DB: pingo_ota_revision
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pingo_lab -d pingo_ota_revision"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://pingo_lab:pingo_lab_only@127.0.0.1:5432/pingo_ota_revision
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require disposable database and full migration set
+        run: |
+          node -e 'const u=new URL(process.env.DATABASE_URL); if(u.hostname!=="127.0.0.1" || u.pathname!=="/pingo_ota_revision") process.exit(1);'
+          test "$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 110
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install prisma generate --schema ./prisma
+      - run: npx --no-install prisma migrate deploy --schema ./prisma
+      - name: Strict focused compile
+        run: |
+          npx --no-install tsc --noEmit --skipLibCheck --module NodeNext --moduleResolution NodeNext --target ES2022 --esModuleInterop --strict src/channex-messaging/ota-precheckin-receipt.ts src/channex-messaging/ota-operational-guest.service.ts src/channex-messaging/airbnb-access.service.ts
+      - name: Synthetic provider tests with external network disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          guard="$(mktemp --suffix=.cjs)"
+          cat > "$guard" <<'JS'
+          for(const name of ["node:http","node:https","node:net","node:tls"]){
+            const m=require(name);
+            for(const key of ["request","get","connect","createConnection"]){
+              if(typeof m[key]==="function")m[key]=()=>{throw Error("NETWORK_FORBIDDEN_OTA_QA");};
+            }
+          }
+          globalThis.fetch=()=>{throw Error("NETWORK_FORBIDDEN_OTA_QA");};
+          JS
+          env -i PATH="$PATH" HOME=/tmp NODE_OPTIONS="--require=$guard" node --import tsx --test --test-reporter=tap src/channex-messaging/ota-operational-guest.service.test.ts src/channex-messaging/airbnb-access.test.ts src/channex-messaging/ota-operational-scan.service.test.ts src/channex-messaging/ota-operational-attention.service.test.ts | tee synthetic-result.log
+          grep -Fx '# tests 99' synthetic-result.log
+          grep -Fx '# pass 99' synthetic-result.log
+          grep -Fx '# fail 0' synthetic-result.log
+          grep -Fx '# skipped 0' synthetic-result.log
+      - name: Native PostgreSQL receipt concurrency and upgrade compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/ota-precheckin-receipt.db.test.ts | tee native-result.log
+          grep -Fx '# tests 1' native-result.log
+          grep -Fx '# pass 1' native-result.log
+          grep -Fx '# fail 0' native-result.log
+          grep -Fx '# skipped 0' native-result.log
