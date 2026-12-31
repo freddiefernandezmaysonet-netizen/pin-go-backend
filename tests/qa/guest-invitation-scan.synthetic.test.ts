@@ -47,5 +47,5 @@ test("accepted unversioned optional invitation is skipped without false delivery
  const deliver=(async(_db:unknown,_id:string,type:string)=>type==="GUEST_APP_ACTIVATION"?{ok:false,status:"FAILED",skipped:true,error:"OTA_OPERATIONAL_GUEST_APP_LEGACY_ACCEPTED_UNVERSIONED"}:{ok:true,status:"SENT"}) as typeof deliverOtaOperationalCommunication;
  const reconcile=(async(_db:unknown,value:any)=>{reconciled.push(value.type);return "UNCHANGED"}) as typeof reconcileOtaOperationalDeliveryAttention;
  const result=await processOtaOperationalCommunications(f.db,env,now,deliver,reconcile);
- assert.deepEqual(result,{candidates:1,accepted:2,blocked:0});assert.deepEqual(reconciled,["PRECHECKIN","GUEST_ACCESS_PASSCODE"]);
+ assert.deepEqual(result,{candidates:1,accepted:2,blocked:0});assert.deepEqual(reconciled,["PRECHECKIN","GUEST_ACCESS_PASSCODE","GUEST_APP_ACTIVATION"]);
 });
