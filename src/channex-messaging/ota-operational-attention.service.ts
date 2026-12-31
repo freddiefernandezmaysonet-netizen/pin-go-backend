@@ -61,8 +61,53 @@ export async function reconcileOtaOperationalDeliveryAttention(
   } = { upsert: upsertOperationalIssue, reopen: reopenOperationalIssue },
 ): Promise<"CREATED" | "UPDATED" | "REOPENED" | "RESOLVED" | "UNCHANGED"> {
   const reason = String(input.error ?? "").trim().toUpperCase();
-  if (!input.ok && !ACTIONABLE_ERRORS.has(reason) && !reason.startsWith("OTA_OPERATIONAL_PREFLIGHT_")) return "UNCHANGED";
+  const legacyInvitation = !input.ok && input.type === "GUEST_APP_ACTIVATION" &&
+    reason === "OTA_OPERATIONAL_GUEST_APP_LEGACY_ACCEPTED_UNVERSIONED";
+  if (!input.ok && !legacyInvitation && !ACTIONABLE_ERRORS.has(reason) && !reason.startsWith("OTA_OPERATIONAL_PREFLIGHT_")) return "UNCHANGED";
   const operationalKey = otaOperationalIssueKey(input);
+  if (legacyInvitation) return prisma.$transaction(async tx => {
+    // Use the same issue lock as upsert, including the read, so a concurrent
+    // resolution or different active warning cannot be overwritten.
+    await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", operationalKey);
+    const existing = await tx.operationalIssue.findUnique({
+      where: { operationalKey },
+      select: { workflowState: true, metadata: true, firstDetectedAt: true },
+    });
+    // A usable current link removes the prior link-availability blocker only.
+    // An old SENT receipt cannot establish which URL was accepted. Never create,
+    // reopen or resolve unrelated delivery issues on this evidence.
+    const metadata = existing?.metadata;
+    if (!existing || existing.workflowState !== "ACTION_REQUIRED" ||
+        !metadata || typeof metadata !== "object" || Array.isArray(metadata) ||
+        !("errorCode" in metadata) ||
+        metadata.errorCode !== "OTA_OPERATIONAL_GUEST_APP_LINK_UNAVAILABLE") return "UNCHANGED";
+    await dependencies.upsert(tx, {
+      operationalKey,
+      issueCode: "OTA_CHANNEX_GUEST_MESSAGE_DELIVERY_GAP",
+      title: "Guest app link available",
+      issue: "The optional Guest app link is available again. An earlier invitation was accepted; acceptance of the current link is unverified.",
+      operationalImpact: null,
+      recommendedAction: null,
+      nextAutomaticStep: null,
+      engine: "COMMUNICATIONS",
+      severity: "INFO", workflowState: "RESOLVED", visibility: "HOST",
+      responsibleActor: "PIN_GO", actionRequired: false,
+      canAutoResolve: true, autoResolveStatus: "SUCCEEDED",
+      organizationId: input.organizationId, propertyId: input.propertyId,
+      reservationId: input.reservationId, reservationNumber: input.reservationNumber,
+      sourceType: "WORKER", actionTarget: "MESSAGING",
+      firstDetectedAt: existing.firstDetectedAt, lastSignalAt: input.now,
+      resolvedAt: input.now, resolutionCode: "OTA_GUEST_APP_LINK_RESTORED_LEGACY_UNVERIFIED",
+      resolutionSummary: "Link unavailable warning cleared. Current-link acceptance remains unverified; no invitation was resent.",
+      resolutionType: "AUTOMATIC", resolvedBy: "PIN_GO",
+      metadata: { type: input.type, status: "LINK_RESTORED_LEGACY_UNVERIFIED", currentLinkAcceptanceVerified: false, sanitized: true },
+      transitionCode: "OTA_GUEST_APP_LINK_RESTORED_LEGACY_UNVERIFIED",
+      transitionSummary: "The prior link-availability blocker is gone; current-link acceptance was not established.",
+      transitionedBy: "PIN_GO", occurredAt: input.now,
+    });
+    return "RESOLVED";
+  });
+
   const existing = await prisma.operationalIssue.findUnique({
     where: { operationalKey },
     select: { workflowState: true, metadata: true, firstDetectedAt: true },
