@@ -56,16 +56,16 @@ jobs:
           globalThis.fetch=()=>{throw Error("NETWORK_FORBIDDEN_OTA_QA");};
           JS
           env -i PATH="$PATH" HOME=/tmp NODE_OPTIONS="--require=$guard" node --import tsx --test --test-reporter=tap tests/qa/guest-invitation-*.synthetic.test.ts | tee synthetic-result.log
-          grep -Fx '# tests 10' synthetic-result.log
-          grep -Fx '# pass 10' synthetic-result.log
+          grep -Fx '# tests 22' synthetic-result.log
+          grep -Fx '# pass 22' synthetic-result.log
           grep -Fx '# fail 0' synthetic-result.log
           grep -Fx '# skipped 0' synthetic-result.log
       - name: Native PostgreSQL receipt concurrency and upgrade compatibility
         shell: bash
         run: |
           set -euo pipefail
-          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/ota-guest-app-invitation-receipt.db.test.ts | tee native-result.log
-          grep -Fx '# tests 1' native-result.log
-          grep -Fx '# pass 1' native-result.log
+          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/ota-guest-app-invitation-receipt.db.test.ts tests/qa/guest-invitation-warning.db.test.ts | tee native-result.log
+          grep -Fx '# tests 2' native-result.log
+          grep -Fx '# pass 2' native-result.log
           grep -Fx '# fail 0' native-result.log
           grep -Fx '# skipped 0' native-result.log
