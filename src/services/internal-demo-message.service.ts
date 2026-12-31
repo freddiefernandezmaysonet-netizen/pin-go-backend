@@ -3,7 +3,8 @@ import type { PrismaClient } from "@prisma/client";
 
 type Input = { prisma: PrismaClient; reservationId: string; propertyId: string; organizationId: string;
   type: string; to: string; channel: "email" | "sms"; body: string; key?: string;
-  send: () => Promise<unknown> };
+  prepareBody?: () => Promise<string>;
+  send: (body: string) => Promise<unknown> };
 
 export function demoMessageState(row: { status?: string | null; providerDeliveryStatus?: string | null }) {
   if (["FAILED", "BOUNCED", "COMPLAINED", "SUPPRESSED", "UNDELIVERED"].includes(row.providerDeliveryStatus ?? "")) return "FAILED";
@@ -19,7 +20,8 @@ export async function sendInternalDemoMessage(input: Input) {
   const id = `demo-mail-${createHash("sha256").update(JSON.stringify([
     input.reservationId, input.type, input.to, input.key ?? "initial",
   ])).digest("hex")}`;
-  const result = (row: { status?: string | null; providerDeliveryStatus?: string | null; providerMessageId?: string | null }) => ({
+  const result = (row: { status?: string | null; providerDeliveryStatus?: string | null; providerMessageId?: string | null }, claimed: boolean) => ({
+    claimed,
     attempted: true, ok: ["ACCEPTED", "DELIVERED"].includes(demoMessageState(row)),
     status: demoMessageState(row), to: input.to, messageId: id, providerMessageId: row.providerMessageId ?? null,
   });
@@ -31,10 +33,23 @@ export async function sendInternalDemoMessage(input: Input) {
       to: input.to, body: input.body, provider: input.channel === "email" ? "resend" : "twilio",
       communicationType: input.type, status: "DEMO_SENDING" }] });
   if (reserved.count === 0) {
-    return result(await input.prisma.messageLog.findUniqueOrThrow({ where: { id } }));
+    return result(await input.prisma.messageLog.findUniqueOrThrow({ where: { id } }), false);
+  }
+  let body = input.body;
+  if (input.prepareBody) {
+    try {
+      body = await input.prepareBody();
+      await input.prisma.messageLog.update({ where: { id }, data: { body } });
+    } catch {
+      // No provider call was made. Preserve the terminal local preparation error
+      // separately from an ambiguous provider result; do not recreate credentials.
+      await input.prisma.messageLog.updateMany({ where: { id, status: "DEMO_SENDING" },
+        data: { status: "FAILED_FINAL", error: "DEMO_LOCAL_PREPARATION_FAILED" } });
+      return result(await input.prisma.messageLog.findUniqueOrThrow({ where: { id } }), true);
+    }
   }
   try {
-    const sent: any = await input.send();
+    const sent: any = await input.send(body);
     const providerMessageId = typeof sent === "string" ? sent : sent?.data?.id ?? sent?.id ?? sent?.sid ?? sent?.providerMessageId;
     if (!providerMessageId || sent?.error) throw new Error("DEMO_PROVIDER_ACCEPTANCE_UNCONFIRMED");
     const row = await input.prisma.messageLog.update({ where: { id }, data: {
@@ -42,10 +57,10 @@ export async function sendInternalDemoMessage(input: Input) {
     } });
     await input.prisma.messageDispatchLog.create({ data: { reservationId: input.reservationId,
       type: input.type, channel: input.channel, status: "SENT" } });
-    return result(row);
+    return result(row, true);
   } catch {
     await input.prisma.messageLog.updateMany({ where: { id, status: "DEMO_SENDING" },
       data: { status: "DEMO_UNKNOWN", error: "Provider result requires reconciliation; automatic resend prevented." } });
-    return result(await input.prisma.messageLog.findUniqueOrThrow({ where: { id } }));
+    return result(await input.prisma.messageLog.findUniqueOrThrow({ where: { id } }), true);
   }
 }
