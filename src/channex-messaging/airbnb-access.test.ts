@@ -31,6 +31,11 @@ function fixture() {
     distributionProperty: { findFirst: async () => ({ externalPropertyId: remote }) },
     messageLog: {
       findUnique: async ({ where }: any) => receipts.get(where.id) ?? null,
+      findMany: async ({ where }: any) => [...receipts.values()].filter(row =>
+        row.organizationId === where.organizationId && row.propertyId === where.propertyId &&
+        row.reservationId === where.reservationId && row.channel === where.channel &&
+        row.provider === where.provider && row.communicationType === where.communicationType &&
+        where.OR.some((q: any) => row.id.startsWith(q.id.startsWith))),
       create: async ({ data }: any) => {
         if (receipts.has(data.id)) throw new Prisma.PrismaClientKnownRequestError("duplicate", { code: "P2002", clientVersion: "test" });
         receipts.set(data.id, structuredClone(data)); return data;
