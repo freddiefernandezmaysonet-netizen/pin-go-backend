@@ -64,7 +64,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap src/channex-messaging/ota-precheckin-receipt.db.test.ts | tee native-result.log
+          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/ota-precheckin-receipt.db.test.ts | tee native-result.log
           grep -Fx '# tests 1' native-result.log
           grep -Fx '# pass 1' native-result.log
           grep -Fx '# fail 0' native-result.log
