@@ -145,56 +145,70 @@ if (!cleaningNfcEnabled) {
     return { ok: true, skipped: true, reason: "already_sent_for_confirmation" };
   }
 
-  let confirmUrl = buildConfirmUrl(confirmation.token);
+  const baseConfirmUrl = buildConfirmUrl(confirmation.token);
 
-  if (!confirmUrl) {
+  if (!baseConfirmUrl) {
     console.warn("[CLEANING_CONFIRMATION_DISPATCH] missing API base url", {
       confirmationId: confirmation.id,
       reservationId: confirmation.reservationId,
     });
-
     return { ok: false, skipped: true, reason: "missing_api_base_url" };
   }
 
-  if (staff.cleanerAccountEmail && !staff.dashboardUserId) {
-    const activation = await issueCleanerActivation(prisma, confirmation.id, now);
-    if (activation) confirmUrl += `?activation=${activation}`;
-  }
-
-  await prepareChecklistSnapshot(prisma, confirmation.reservationId);
-
-  const propertyName =
-    reservation.property?.name ??
-    reservation.roomName ??
-    "la propiedad asignada";
-
-  const roomName = reservation.roomName ?? "N/A";
-
-  const checkOutText = new Intl.DateTimeFormat(getStaffIntlLocale(language), {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  }).format(new Date(reservation.checkOut));
-
-  const body = buildCleaningConfirmationSmsBody({
-    propertyName,
-    roomName,
-    checkOutText,
-    confirmUrl,
-    language,
-  });
+  // Preparation may issue a cleaner activation and lock the reservation for its
+  // checklist. Only the winning demo message claim may perform those actions.
+  const prepareBody = async () => {
+    let confirmUrl = baseConfirmUrl;
+    if (staff.cleanerAccountEmail && !staff.dashboardUserId) {
+      const activation = await issueCleanerActivation(prisma, confirmation.id, now);
+      if (activation) confirmUrl += `?activation=${activation}`;
+    }
+    await prepareChecklistSnapshot(prisma, confirmation.reservationId);
+    const propertyName = reservation.property?.name ?? reservation.roomName ?? "la propiedad asignada";
+    const roomName = reservation.roomName ?? "N/A";
+    const checkOutText = new Intl.DateTimeFormat(getStaffIntlLocale(language), {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hour12: true,
+    }).format(new Date(reservation.checkOut));
+    return buildCleaningConfirmationSmsBody({ propertyName, roomName, checkOutText, confirmUrl, language });
+  };
 
   if (demoAuthorized) {
+    // Re-check the exact offer, recipient and active demo before preparing and
+    // before exposing a prepared message to the provider. No real booking path
+    // uses this claim; preserve the normal cleaning dispatcher.
+    const assertCurrentDemoOffer = async () => {
+      const [offer, currentReservation, currentStaff] = await Promise.all([
+        prisma.cleaningConfirmation.findFirst({ where: { id: confirmation.id, reservationId: confirmation.reservationId,
+          propertyId: confirmation.propertyId, staffMemberId: staff.id, token: confirmation.token, status: "PENDING" } }),
+        prisma.reservation.findUnique({ where: { id: reservation.id }, include: { property: true } }),
+        prisma.staffMember.findUnique({ where: { id: staff.id } }),
+      ]);
+      const currentRaw = currentReservation?.externalRaw as Record<string, any> | null;
+      if (!offer || !currentReservation || currentReservation.status !== "ACTIVE" ||
+          currentReservation.propertyId !== confirmation.propertyId ||
+          !currentReservation.property.cleaningNfcEnabled ||
+          currentReservation.property.organizationId !== currentStaff?.organizationId ||
+          !currentStaff?.isActive || currentStaff.phoneE164 !== staff.phoneE164 ||
+          !isInternalDemo(currentReservation) || currentRaw?.demoRun?.cleanerId !== staff.id ||
+          currentRaw?.demoRun?.afterHoursAuthorized !== true) {
+        throw new Error("DEMO_CLEANING_OFFER_NO_LONGER_ELIGIBLE");
+      }
+    };
     const delivery = await sendInternalDemoMessage({ prisma, reservationId: reservation.id,
       propertyId: reservation.propertyId, organizationId: reservation.property.organizationId,
-      channel: "sms", type: DISPATCH_TYPE, to: staff.phoneE164, body, key: confirmation.id,
-      send: () => (params.send ?? sendSms)(staff.phoneE164!, body) });
-    return { ok: delivery.ok, skipped: false, reason: delivery.status };
+      channel: "sms", type: DISPATCH_TYPE, to: staff.phoneE164, body: "", key: confirmation.id,
+      prepareBody: async () => {
+        await assertCurrentDemoOffer();
+        const body = await prepareBody();
+        await assertCurrentDemoOffer();
+        return body;
+      },
+      send: body => (params.send ?? sendSms)(staff.phoneE164!, body) });
+    return { ok: delivery.ok, skipped: !delivery.claimed, reason: delivery.status };
   }
+
+  const body = await prepareBody();
 
   const sms = await sendSms(staff.phoneE164, body);
 
