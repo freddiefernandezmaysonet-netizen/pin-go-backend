@@ -1,3 +1,4 @@
+import { decryptAccessCode, hashAccessCode } from "./access-code-crypto.service";
 import type { PrismaClient, AccessStatus } from "@prisma/client";
 
 /** Desired guest access follows both boundaries of the approved reservation. */
@@ -60,6 +61,62 @@ export function assertConfirmedPasscodeChange(response: unknown) {
 }
 
 
+type StoredPasscodeWindow = {
+  id: string; accessCodeHash: string; accessCodeEnc: string | null;
+  lockId: number; method: string; keyboardPwdId: string | null;
+  startDate: bigint; endDate: bigint; expiresAt: Date;
+};
+
+/** A legacy writer may have updated the grant but left its original encrypted
+ * code untouched. Only a still-valid, exact existing binding is eligible for
+ * an exact provider readback; never infer one from database dates. */
+export function staleProgrammedGuestCodeWindow(input: {
+  grant: { startsAt: Date; endsAt: Date; status: AccessStatus; ttlockKeyboardPwdId: number | null;
+    desiredStartsAt: Date | null; desiredEndsAt: Date | null };
+  code: StoredPasscodeWindow | null; ttlockLockId: number | null;
+  next: { startsAt: Date; endsAt: Date }; now: Date;
+}) {
+  const { grant, code, ttlockLockId, next, now } = input;
+  if (grant.status !== "ACTIVE" || !code || !ttlockLockId || !grant.ttlockKeyboardPwdId ||
+      +grant.startsAt !== +next.startsAt || +grant.endsAt !== +next.endsAt ||
+      next.endsAt <= now || next.endsAt <= next.startsAt ||
+      code.lockId !== ttlockLockId || code.method !== "period" ||
+      code.keyboardPwdId !== String(grant.ttlockKeyboardPwdId) || !code.accessCodeEnc ||
+      code.endDate <= code.startDate || code.endDate !== BigInt(+code.expiresAt) || code.expiresAt <= now ||
+      (code.startDate === BigInt(+next.startsAt) && code.endDate === BigInt(+next.endsAt))) return null;
+  // Old marks, new marks or absent marks are expected from the legacy writers.
+  // A third, conflicting desired window is not a recovery candidate.
+  const desiredAbsent = !grant.desiredStartsAt && !grant.desiredEndsAt;
+  const desiredOld = !!grant.desiredStartsAt && !!grant.desiredEndsAt &&
+    BigInt(+grant.desiredStartsAt) === code.startDate && BigInt(+grant.desiredEndsAt) === code.endDate;
+  const desiredNew = !!grant.desiredStartsAt && !!grant.desiredEndsAt &&
+    +grant.desiredStartsAt === +next.startsAt && +grant.desiredEndsAt === +next.endsAt;
+  if (!desiredAbsent && !desiredOld && !desiredNew) return null;
+  try {
+    const plaintext = decryptAccessCode(code.accessCodeEnc);
+    if (!/^\d{4,9}$/.test(plaintext) || hashAccessCode(plaintext) !== code.accessCodeHash) return null;
+  } catch { return null; }
+  return code;
+}
+
+/** Verify the actual provider record, not merely the local grant or a
+ * transport success. Reject absent, duplicate, different or ambiguous codes. */
+export function assertConfirmedLegacyCodeWindow(input: {
+  code: StoredPasscodeWindow; next: { startsAt: Date; endsAt: Date };
+  inventory: ReadonlyArray<{ keyboardPwdId: number; keyboardPwd: string; keyboardPwdType: number;
+    startDate: number; endDate: number; status: number | null }>;
+}) {
+  const { code, next, inventory } = input;
+  const found = inventory.filter(row => String(row.keyboardPwdId) === code.keyboardPwdId);
+  const row = found[0];
+  if (found.length !== 1 || !row || row.keyboardPwdType !== 3 ||
+      (row.status !== null && row.status !== 1) ||
+      row.startDate !== +next.startsAt || row.endDate !== +next.endsAt ||
+      !/^\d{4,9}$/.test(row.keyboardPwd) || hashAccessCode(row.keyboardPwd) !== code.accessCodeHash) {
+    throw new Error("PASSCODE_RESYNC_LEGACY_READBACK_UNCONFIRMED");
+  }
+}
+
 type ConfirmedPasscodeWindow = {
   reservationId: string;
   accessGrantId: string;
@@ -71,9 +128,11 @@ type ConfirmedPasscodeWindow = {
   previousCode: { id: string; accessCodeHash: string } | null;
   next: { startsAt: Date; endsAt: Date };
   now: Date;
+  // Set only after an exact provider inventory readback for a legacy metadata mismatch.
+  legacyCodeWindow?: StoredPasscodeWindow;
 };
 
-/** Only called after the existing provider change has positively acknowledged
+/** Only called after the provider has positively acknowledged or read back
  * this exact period. Keep the access grant and the stored code's validity in
  * one transaction. The ciphertext, identity, and access-release policy do not
  * change. Missing or inconsistent historical code records stay fail-closed.
@@ -81,7 +140,7 @@ type ConfirmedPasscodeWindow = {
 export async function persistConfirmedGuestPasscodeWindow(
   prisma: PrismaClient, input: ConfirmedPasscodeWindow,
 ) {
-  const { reservationId, accessGrantId, lockId, ttlockLockId, keyboardPwdId, grantStatus, previous, previousCode, next, now } = input;
+  const { reservationId, accessGrantId, lockId, ttlockLockId, keyboardPwdId, grantStatus, previous, previousCode, next, now, legacyCodeWindow } = input;
   if (next.endsAt <= next.startsAt || (grantStatus !== "ACTIVE" && grantStatus !== "PENDING")) {
     throw new Error("PASSCODE_RESYNC_ACK_INVALID_WINDOW");
   }
@@ -101,6 +160,18 @@ export async function persistConfirmedGuestPasscodeWindow(
       status: grantStatus, ttlockKeyboardPwdId: keyboardPwdId,
       lock: { is: { ttlockLockId } },
     };
+    if (legacyCodeWindow) {
+      if (grantStatus !== "ACTIVE" || +previous.startsAt !== +next.startsAt ||
+          +previous.endsAt !== +next.endsAt || !previousCode ||
+          previousCode.id !== legacyCodeWindow.id || previousCode.accessCodeHash !== legacyCodeWindow.accessCodeHash) {
+        throw new Error("PASSCODE_RESYNC_LEGACY_BINDING_INVALID");
+      }
+      const currentGrant = await tx.accessGrant.findFirst({ where: { ...binding, startsAt: next.startsAt, endsAt: next.endsAt },
+        select: { startsAt: true, endsAt: true, desiredStartsAt: true, desiredEndsAt: true, status: true, ttlockKeyboardPwdId: true } });
+      if (!currentGrant || !staleProgrammedGuestCodeWindow({ grant: currentGrant, code: legacyCodeWindow, ttlockLockId, next, now })) {
+        throw new Error("PASSCODE_RESYNC_LEGACY_BINDING_STALE");
+      }
+    }
     const applied = await tx.accessGrant.updateMany({
       where: { ...binding, startsAt: previous.startsAt, endsAt: previous.endsAt },
       data: {
@@ -125,11 +196,18 @@ export async function persistConfirmedGuestPasscodeWindow(
       where: {
         id: previousCode.id, accessCodeHash: previousCode.accessCodeHash,
         accessGrantId, lockId: ttlockLockId, method: "period", keyboardPwdId: String(keyboardPwdId),
-        startDate: BigInt(+previous.startsAt), endDate: BigInt(+previous.endsAt),
-        expiresAt: { equals: previous.endsAt, gt: now }, accessCodeEnc: { not: null },
+        startDate: legacyCodeWindow?.startDate ?? BigInt(+previous.startsAt),
+        endDate: legacyCodeWindow?.endDate ?? BigInt(+previous.endsAt),
+        expiresAt: { equals: legacyCodeWindow?.expiresAt ?? previous.endsAt, gt: now },
+        accessCodeEnc: legacyCodeWindow ? legacyCodeWindow.accessCodeEnc : { not: null },
       },
       data: { startDate: BigInt(+next.startsAt), endDate: BigInt(+next.endsAt), expiresAt: next.endsAt },
     });
+    // Never mark a legacy metadata repair acknowledged if the code was
+    // replaced while the provider was processing the request.
+    if (legacyCodeWindow && updated.count !== 1) {
+      throw new Error("PASSCODE_RESYNC_LEGACY_CODE_STALE");
+    }
     return { outcome: "ACKNOWLEDGED" as const, codeUpdated: updated.count === 1 };
   });
 }
