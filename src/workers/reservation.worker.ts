@@ -1,3 +1,5 @@
+import { materializeDirectPrecheckinIfOwned, runDirectPrecheckinOwner } from "../services/guest-journey-direct-precheckin.service";
+import { directPrecheckinScope, directPrecheckinOwnsReservation } from "../services/guest-journey-direct-precheckin-scope";
 import { runPrecheckinCanary } from "../services/guest-journey-precheckin-canary.service";
 import { GUEST_ARRIVAL_LEAD_MS, GUEST_READY_LEAD_MS } from "../services/guest-arrival-window.js";
 import { runHybridFeeCycle } from "../pin-ai/hybrid-fee.service.js";
@@ -442,6 +444,9 @@ async function processPreCheckinMessages(
       select: {
         id: true,
         reservationNumber: true,
+        propertyId: true,
+        property: {select:{organizationId:true}},
+        source: true,
         guestEmail: true,
         guestPhone: true,
         externalRaw: true,
@@ -467,6 +472,15 @@ async function processPreCheckinMessages(
   );
 
   for (const reservation of upcoming) {
+    if (process.env.GUEST_JOURNEY_DIRECT_PRECHECKIN_EXECUTE === "1" && directPrecheckinOwnsReservation(directPrecheckinScope(process.env),reservation)) {
+      try {
+        await materializeDirectPrecheckinIfOwned(prisma,reservation,now);
+      } catch (error) {
+        errLog("APMS Direct pre-check-in materialization failed",toErrString(error));
+      }
+      // A selected APMS reservation never falls through to Legacy on an error.
+      continue;
+    }
     // Keep the original email window; only the pending SMS catches up during a stay.
     if (reservation.guestEmail && (now < reservation.checkIn || reservation.createdAt >= reservation.checkIn)) {
       try {
@@ -2894,6 +2908,11 @@ async function tick() {
       errLog("Pre-check-in scan failed", toErrString(e));
     }
     try {
+      await runDirectPrecheckinOwner(prisma,GUEST_JOURNEY_COMMUNICATIONS_OWNER_CONFIG,now);
+    } catch (error) {
+      errLog("APMS Direct pre-check-in owner failed",toErrString(error));
+    }
+    try {
       await processCheckins(now);
       await advanceScheduledArrivals(now);
     } catch (e) {
@@ -3503,5 +3522,3 @@ void start().catch((e) => {
   errLog('Fatal start error:', toErrString(e));
   process.exit(1);
 });
-   
-  

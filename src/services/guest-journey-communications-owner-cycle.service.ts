@@ -1,3 +1,4 @@
+import { DIRECT_PRECHECKIN_REASON, directPrecheckinScope } from "./guest-journey-direct-precheckin-scope";
 import {
   assertGuestJourneyTenantPropertyScope,
   buildGuestJourneyCoordinationIntentScopeWhere,
@@ -69,14 +70,15 @@ async function selectCandidates(
   prisma: PrismaClient,
   config: GuestJourneyCommunicationsOwnerConfig,
   now: Date,
-  canaryReservationId?: string
+  canaryReservationId?: string, directPrecheckin = false
 ): Promise<Array<{ id: string; reservation: { propertyId: string; property: { organizationId: string } } }>> {
 
   return prisma.guestJourneyCoordinationIntent.findMany({
     where: {
       ...(canaryReservationId
         ? { reservationId: canaryReservationId, reasonCode: "PRECHECKIN_CANARY_FIRST_SEND" }
-        : { NOT: { reasonCode: "PRECHECKIN_CANARY_FIRST_SEND" } }),
+        : directPrecheckin ? {reasonCode: DIRECT_PRECHECKIN_REASON}
+          : { NOT: { reasonCode: {in:["PRECHECKIN_CANARY_FIRST_SEND", DIRECT_PRECHECKIN_REASON]} } }),
       targetEngine: "COMMUNICATIONS",
       intentType: { in: ["REQUEST_COMMUNICATION", "REQUEST_COMMUNICATION_RETRY"] },
       AND: [
@@ -118,6 +120,7 @@ export async function runGuestJourneyCommunicationsOwnerCycle(
   options: {
     now?: Date;
     canaryReservationId?: string;
+    directPrecheckin?: boolean;
     logger?: (entry: { event: "GUEST_JOURNEY_COMMUNICATIONS_OWNER_CYCLE"; metrics: CommunicationsOwnerCycleMetrics }) => void;
     dependencies?: Partial<CycleDependencies>;
   } = {}
@@ -151,7 +154,13 @@ export async function runGuestJourneyCommunicationsOwnerCycle(
 
   const dependencies = { ...DEFAULT_DEPENDENCIES, ...options.dependencies };
   const now = options.now ?? dependencies.clock();
-  const candidates = await selectCandidates(prisma, config, now, options.canaryReservationId);
+  if (options.directPrecheckin) {
+    const scope = directPrecheckinScope(process.env);
+    if (options.canaryReservationId || !scope || config.organizationIds.length !== 1 ||
+        config.propertyIds.length !== 1 || config.organizationIds[0] !== scope.organizationId ||
+        config.propertyIds[0] !== scope.propertyId) throw Error("DIRECT_PRECHECKIN_OWNER_SCOPE_INVALID");
+  }
+  const candidates = await selectCandidates(prisma, config, now, options.canaryReservationId, options.directPrecheckin);
   metrics.selected = candidates.length;
 
   for (const candidate of candidates) {
@@ -197,7 +206,7 @@ export async function runGuestJourneyCommunicationsOwnerCycle(
           {
             now: dependencies.clock(),
             providerTimeoutMs: config.providerTimeoutMs,
-            ...(options.canaryReservationId ? {firstSendContract: "PRECHECKIN_DELIVERY_V1" as const} : {}),
+            ...(options.canaryReservationId ? {firstSendContract: "PRECHECKIN_DELIVERY_V1" as const} : options.directPrecheckin ? {firstSendContract: "PRECHECKIN_DIRECT_DELIVERY_V1" as const} : {}),
           }
         );
         metrics.executed += 1;

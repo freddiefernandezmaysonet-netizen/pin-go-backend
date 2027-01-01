@@ -6,7 +6,7 @@ const statuses = new Set(["ACCEPTED", "QUEUED", "SENDING", "SENT", "DELIVERY_DEL
   "DELIVERED", "READ", "UNDELIVERED", "FAILED", "BOUNCED", "SUPPRESSED", "COMPLAINED", "CANCELED"]);
 
 // No dispatch dependency: this job only recovers already authenticated evidence.
-type ReceiptCanaryScope = {organizationId: string; propertyId: string; reservationId: string; smsCallbackEnabled: boolean};
+type ReceiptCanaryScope = {organizationId: string; propertyId: string; reservationId: string; smsCallbackEnabled: boolean; direct?: boolean};
 
 export async function recoverDeliveryReceipts(db: PrismaClient, env: NodeJS.ProcessEnv = process.env,
   canary?: ReceiptCanaryScope) {
@@ -29,14 +29,16 @@ export async function recoverDeliveryReceipts(db: PrismaClient, env: NodeJS.Proc
             ON i."reservationId" = r.id AND i.payload->>'messageLogId' = m.id
           WHERE m."organizationId" = ${canary.organizationId} AND m."propertyId" = ${canary.propertyId}
             AND r.id = ${canary.reservationId} AND p.id = ${canary.propertyId}
-            AND p."organizationId" = ${canary.organizationId} AND p."isTestProperty" = true
+            AND p."organizationId" = ${canary.organizationId}
+            AND (${!!canary.direct} OR p."isTestProperty" = true)
+            AND (NOT ${!!canary.direct} OR (r.source='DIRECT_BOOKING' AND (r."externalProvider"='PIN_GO_DIRECT' OR (r."externalProvider" IS NULL AND r."externalId" IS NULL))))
             AND m."communicationType" = 'PRECHECKIN'
             AND ((m.channel = 'email' AND m.provider = 'resend') OR
                  (${canary.smsCallbackEnabled} AND m.channel = 'sms' AND m.provider = 'twilio'))
             AND m.provider = "MessageDeliveryReceipt".provider
             AND m."providerAccountKey" = "MessageDeliveryReceipt"."accountKey"
             AND m."providerMessageId" = "MessageDeliveryReceipt"."providerMessageId"
-            AND i."reasonCode" = 'PRECHECKIN_CANARY_FIRST_SEND'
+            AND i."reasonCode" = ${canary.direct ? "PRECHECKIN_DIRECT_FIRST_SEND" : "PRECHECKIN_CANARY_FIRST_SEND"}
             AND i."targetEngine" = 'COMMUNICATIONS' AND i."intentType" = 'REQUEST_COMMUNICATION'
             AND i.status = 'WAITING_FOR_EVIDENCE'
             AND i.payload->>'communicationType' = 'PRECHECKIN' AND i.payload->>'channel' = UPPER(m.channel)
