@@ -58,7 +58,10 @@ import { expireGuestNfcAssignments } from "../services/nfc-expire.service";
 import { expireCleaningNfcAssignments } from "../services/nfc-expire.service";
 import { retryPendingNfcSync } from "../services/nfc-sync.service";
 import { ttlockChangeCardPeriod, ttlockListCards } from "../ttlock/ttlock.card";
-import { ttlockChangePasscode } from "../ttlock/ttlock.passcode";
+import { ttlockChangePasscode, ttlockListPasscodes } from "../ttlock/ttlock.passcode";
+import { getDeviceHealthAccessTokenForTtlockLock } from "../ttlock/ttlock.deviceHealth.auth";
+import { assertConfirmedPasscodeChange, persistConfirmedGuestPasscodeWindow,
+  staleProgrammedGuestCodeWindow, assertConfirmedLegacyCodeWindow } from "../services/reservation-guest-access-window";
 import { NfcCardStatus } from "@prisma/client";
 import { unassignAllNfcForReservation } from "../services/nfc.service";
 import { unassignGuestNfcForReservation } from "../services/nfc.service";
@@ -2518,7 +2521,12 @@ async function processCleaningEnds(now: Date) {
   }
 }
 
+// Legacy mismatch recovery is bounded; normal provisioning and resync cadence
+// are unchanged. Never create a new code or resend guest communications here.
+const legacyPasscodeRetryNotBefore = new Map<string, number>();
 async function processPasscodeResyncs(now: Date) {
+  for (const [id, retryAt] of legacyPasscodeRetryNotBefore) if (retryAt <= +now) legacyPasscodeRetryNotBefore.delete(id);
+  let legacyRecoveryCount = 0;
   const grants = await prisma.accessGrant.findMany({
     where: {
       type: AccessGrantType.GUEST,
@@ -2540,6 +2548,8 @@ async function processPasscodeResyncs(now: Date) {
     include: {
       reservation: true,
       lock: true,
+      secureAccessCode: { select: { id: true, accessCodeHash: true, accessCodeEnc: true, lockId: true,
+        method: true, keyboardPwdId: true, startDate: true, endDate: true, expiresAt: true } },
     },
 
     take: 50,
@@ -2568,6 +2578,29 @@ const grantAlreadyMatchesReservation =
   g.startsAt.getTime() === desiredStart.getTime() &&
   g.endsAt.getTime() === desiredEnd.getTime();
 
+const legacyCodeWindow = staleProgrammedGuestCodeWindow({
+  grant: g, code: g.secureAccessCode, ttlockLockId: g.lock.ttlockLockId,
+  next: { startsAt: desiredStart, endsAt: desiredEnd }, now,
+});
+if (legacyCodeWindow) {
+  if (legacyRecoveryCount >= 4 || legacyPasscodeRetryNotBefore.has(g.id)) continue;
+  legacyRecoveryCount++;
+  legacyPasscodeRetryNotBefore.set(g.id, +now + 5 * 60_000);
+  const ttlockLockId = Number(g.lock.ttlockLockId);
+  const accessToken = await getDeviceHealthAccessTokenForTtlockLock(ttlockLockId);
+  const inventory = await ttlockListPasscodes({ lockId: ttlockLockId, accessToken });
+  assertConfirmedLegacyCodeWindow({ code: legacyCodeWindow,
+    next: { startsAt: desiredStart, endsAt: desiredEnd }, inventory });
+  await persistConfirmedGuestPasscodeWindow(prisma, {
+    reservationId: g.reservation.id, accessGrantId: g.id, lockId: g.lockId,
+    ttlockLockId, keyboardPwdId: g.ttlockKeyboardPwdId!, grantStatus: g.status,
+    previous: { startsAt: g.startsAt, endsAt: g.endsAt }, previousCode: legacyCodeWindow,
+    next: { startsAt: desiredStart, endsAt: desiredEnd }, now: new Date(), legacyCodeWindow,
+  });
+  legacyPasscodeRetryNotBefore.delete(g.id);
+  console.log("[PASSCODE_RESYNC][METADATA_RECOVERED]", { grantId: g.id });
+  continue;
+}
 if (!lastAppliedStart || !lastAppliedEnd) {
   if (grantAlreadyMatchesReservation) {
     await prisma.accessGrant.update({
@@ -2590,6 +2623,7 @@ if (!lastAppliedStart || !lastAppliedEnd) {
 }
 
 const needsUpdate =
+  !grantAlreadyMatchesReservation ||
   !lastAppliedStart ||
   !lastAppliedEnd ||
   lastAppliedStart.getTime() !== desiredStart.getTime() ||
@@ -2633,7 +2667,16 @@ if (!ttlockLockId) {
         }
       );
    
-      await ttlockChangePasscode({
+      if (desiredEnd <= desiredStart || !g.ttlockKeyboardPwdId) throw new Error("PASSCODE_RESYNC_ACK_INVALID_WINDOW");
+      const stillCurrent = await prisma.accessGrant.findFirst({
+        where: { id: g.id, reservationId: g.reservation.id, lockId: g.lockId, status: g.status,
+          ttlockKeyboardPwdId: g.ttlockKeyboardPwdId, startsAt: g.startsAt, endsAt: g.endsAt,
+          lock: { is: { ttlockLockId: Number(ttlockLockId) } },
+          reservation: { is: { status: "ACTIVE", checkIn: desiredStart, checkOut: desiredEnd } } },
+        select: { id: true },
+      });
+      if (!stillCurrent || ttlockLockId !== g.lock.ttlockLockId) continue;
+      const response = await ttlockChangePasscode({
         lockId: Number(ttlockLockId),
         keyboardPwdId: Number(
           g.ttlockKeyboardPwdId
@@ -2644,15 +2687,14 @@ if (!ttlockLockId) {
            desiredEnd.getTime(),
       });
 
-     await prisma.accessGrant.update({
-  where: { id: g.id },
-  data: {
-    desiredStartsAt: desiredStart,
-    desiredEndsAt: desiredEnd,
-    lastAppliedAt: new Date(),
-    lastError: null,
-  },
-});
+      assertConfirmedPasscodeChange(response);
+      await persistConfirmedGuestPasscodeWindow(prisma, {
+        reservationId: g.reservation.id, accessGrantId: g.id, lockId: g.lockId,
+        ttlockLockId: Number(ttlockLockId), keyboardPwdId: g.ttlockKeyboardPwdId,
+        grantStatus: g.status, previous: { startsAt: g.startsAt, endsAt: g.endsAt },
+        previousCode: g.secureAccessCode, next: { startsAt: desiredStart, endsAt: desiredEnd },
+        now: new Date(),
+      });
       console.log(
         "[PASSCODE_RESYNC][OK]",
         {
@@ -2670,12 +2712,13 @@ if (!ttlockLockId) {
         }
       );
 
-      await prisma.accessGrant.update({
-        where: { id: g.id },
-
-        data: {
-          lastError: msg,
-        },
+      await prisma.accessGrant.updateMany({
+        where: { id: g.id, reservationId: g.reservation.id, lockId: g.lockId,
+          status: g.status, ttlockKeyboardPwdId: g.ttlockKeyboardPwdId,
+          startsAt: g.startsAt, endsAt: g.endsAt,
+          desiredStartsAt: g.desiredStartsAt, desiredEndsAt: g.desiredEndsAt, lastError: g.lastError, lastAppliedAt: g.lastAppliedAt,
+          reservation: { is: { status: "ACTIVE", checkIn: g.reservation.checkIn, checkOut: g.reservation.checkOut } } },
+        data: { lastError: msg },
       });
     }
   }

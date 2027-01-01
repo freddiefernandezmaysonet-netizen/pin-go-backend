@@ -1,9 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
-import { assertConfirmedPasscodeChange, persistConfirmedGuestPasscodeWindow } from "../../src/services/reservation-guest-access-window";
+import { assertConfirmedPasscodeChange, persistConfirmedGuestPasscodeWindow, guestAccessNeedsSync, staleProgrammedGuestCodeWindow, assertConfirmedLegacyCodeWindow } from "../../src/services/reservation-guest-access-window";
 import { encryptAccessCode, hashAccessCode } from "../../src/services/access-code-crypto.service";
 import { readGuestMobileAccessCodes } from "../../src/guest-mobile/guest-mobile-access-code.service";
+
+// Legacy behavior captured from production blob 469fd4f7975c05f62277a514206045e9f2f67ab7.
+async function oldAcknowledge(input: {
+  next: { startsAt: Date; endsAt: Date };
+  errorPrefix: string;
+  synchronize?: (() => Promise<unknown>) | undefined;
+  persist: (data: { startsAt?: Date; endsAt?: Date; lastError: string | null }) => Promise<unknown>;
+}) {
+  if (input.synchronize) {
+    await input.persist({ lastError: `${input.errorPrefix}: PENDING` });
+    try {
+      await input.synchronize();
+    } catch (error) {
+      // Keep the durable pending marker even if recording the failure also fails.
+      await input.persist({ lastError: `${input.errorPrefix}: FAILED` }).catch(() => {});
+      throw error;
+    }
+  }
+  await input.persist({
+    startsAt: input.next.startsAt,
+    endsAt: input.next.endsAt,
+    lastError: null,
+  });
+}
 
 const u=new URL(process.env.DATABASE_URL ?? "");
 assert.equal(u.hostname,"127.0.0.1"); assert.equal(u.pathname,"/pingo_ota_revision"); assert.equal(process.env.NODE_ENV,"test");
@@ -81,6 +105,75 @@ test("native passcode window acknowledgement", {timeout:30_000}, async t=>{
     await db.$executeRawUnsafe(`CREATE TRIGGER qa_fail_code_update BEFORE UPDATE ON "AccessCode" FOR EACH ROW EXECUTE FUNCTION qa_fail_code_update()`);
     try { await assert.rejects(persistConfirmedGuestPasscodeWindow(db,f.input),/qa_code_update_rejected/);assert.deepEqual(await f.readGrant(),f.grant);assert.deepEqual(await f.readCode(),f.row); }
     finally { await db.$executeRawUnsafe(`DROP TRIGGER qa_fail_code_update ON "AccessCode"`);await db.$executeRawUnsafe(`DROP FUNCTION qa_fail_code_update()`); }
+  });
+
+  await t.test("old reconciler wins before new reconciler: matching grant skips sync, guest code unavailable",async()=>{
+    const f=await seed();
+    let providerCalls=0;
+    await oldAcknowledge({next:f.input.next,errorPrefix:"PASSCODE_RESYNC_FAILED",persist:data=>db.accessGrant.update({where:{id:f.grant.id},data}),synchronize:async()=>{providerCalls++;return {errcode:0}}});
+    await db.reservation.update({where:{id:f.r.id},data:{lastReconciledAt:now,lastReconciledCheckIn:start,lastReconciledCheckOut:extension}});
+    const g=await f.readGrant();
+    assert.equal(providerCalls,1);
+    assert.equal(+g.endsAt,+extension);
+    assert.equal(guestAccessNeedsSync(g,{checkIn:start,checkOut:extension},"PASSCODE_RESYNC_FAILED"),false);
+    assert.equal((await f.readCode())!.endDate,BigInt(+end));
+    assert.equal((await f.mobile(now)).status,"UNAVAILABLE");
+    console.log("MIXED_WRITER_OLD_FIRST",JSON.stringify({grantExtended:true,codeExtended:false,newSyncNeeded:false,mobileAvailable:false,providerCalls}));
+  });
+  await t.test("old reconciler wins concurrent response; new acknowledgement fails closed",async()=>{
+    const f=await seed();
+    await oldAcknowledge({next:f.input.next,errorPrefix:"PASSCODE_RESYNC_FAILED",persist:data=>db.accessGrant.update({where:{id:f.grant.id},data}),synchronize:async()=>({errcode:0})});
+    await assert.rejects(persistConfirmedGuestPasscodeWindow(db,f.input),/ACK_STALE_GRANT/);
+    assert.equal((await f.readCode())!.endDate,BigInt(+end));
+    assert.equal((await f.mobile(now)).status,"UNAVAILABLE");
+    console.log("MIXED_WRITER_CONCURRENT",JSON.stringify({newAck:"STALE_GRANT",mobileAvailable:false}));
+  });
+  await t.test("old reconciliation plus old worker desired markers: new acknowledgement treats grant as already acked",async()=>{
+    const f=await seed();
+    await oldAcknowledge({next:f.input.next,errorPrefix:"PASSCODE_RESYNC_FAILED",persist:data=>db.accessGrant.update({where:{id:f.grant.id},data}),synchronize:async()=>({errcode:0})});
+    await db.accessGrant.update({where:{id:f.grant.id},data:{desiredStartsAt:start,desiredEndsAt:extension,lastAppliedAt:now,lastError:null}});
+    const result=await persistConfirmedGuestPasscodeWindow(db,f.input);
+    assert.deepEqual(result,{outcome:"ALREADY_ACKNOWLEDGED",codeUpdated:false});
+    assert.equal((await f.mobile(now)).status,"UNAVAILABLE");
+    console.log("MIXED_WRITER_ALREADY_ACKED",JSON.stringify({newAck:result.outcome,codeUpdated:result.codeUpdated,mobileAvailable:false}));
+  });
+
+  for (const marks of ["OLD", "NEW"] as const) {
+    await t.test("mixed versions recover only exact provider-confirmed code metadata with "+marks+" markers",async()=>{
+      const f=await seed();
+      await oldAcknowledge({next:f.input.next,errorPrefix:"PASSCODE_RESYNC_FAILED",persist:data=>db.accessGrant.update({where:{id:f.grant.id},data}),synchronize:async()=>({errcode:0})});
+      if(marks==="NEW") await db.accessGrant.update({where:{id:f.grant.id},data:{desiredStartsAt:start,desiredEndsAt:extension,lastAppliedAt:now,lastError:null}});
+      const current=await f.readGrant(), stored=(await f.readCode())!;
+      const legacy=staleProgrammedGuestCodeWindow({grant:current,code:stored,ttlockLockId:f.input.ttlockLockId,next:f.input.next,now});
+      assert.ok(legacy);
+      const row={keyboardPwdId:f.input.keyboardPwdId,keyboardPwd:code,keyboardPwdType:3,startDate:+start,endDate:+extension,status:1};
+      for(const bad of [[],[row,row],[{...row,endDate:+end}],[{...row,keyboardPwd:"1112223"}],[{...row,keyboardPwdType:2}],[{...row,status:0}]]) {
+        assert.throws(()=>assertConfirmedLegacyCodeWindow({code:legacy,next:f.input.next,inventory:bad}),/READBACK_UNCONFIRMED/);
+        assert.equal((await f.mobile(now)).status,"UNAVAILABLE");
+      }
+      assertConfirmedLegacyCodeWindow({code:legacy,next:f.input.next,inventory:[row]});
+      const result=await persistConfirmedGuestPasscodeWindow(db,{...f.input,previous:f.input.next,legacyCodeWindow:legacy});
+      assert.equal(result.codeUpdated,true);assert.equal((await f.mobile(now)).status,"AVAILABLE");
+      assert.equal((await f.mobile(new Date(+end+60_000))).codes[0].code,code);
+      assert.equal((await f.mobile(extension)).status,"UNAVAILABLE");
+      assert.equal((await f.readCode())!.accessCodeEnc,stored.accessCodeEnc);
+      assert.equal(staleProgrammedGuestCodeWindow({grant:await f.readGrant(),code:(await f.readCode())!,ttlockLockId:f.input.ttlockLockId,next:f.input.next,now}),null);
+      console.log("MIXED_WRITER_READBACK_RECOVERED",JSON.stringify({marks,codeUpdated:true,sameCredential:true,guestAvailable:true}));
+    });
+  }
+  await t.test("expired, erased, wrong code and conflicting desired markers are never eligible for mixed recovery", async()=>{
+    for(const options of [{expiredCode:true},{erased:true},{wrongCodeLock:true},{wrongRef:true},{}]){
+      const f=await seed(options);await db.accessGrant.update({where:{id:f.grant.id},data:{startsAt:start,endsAt:extension,...(!Object.keys(options).length?{desiredEndsAt:new Date(+extension+2000)}:{})}});
+      assert.equal(staleProgrammedGuestCodeWindow({grant:await f.readGrant(),code:(await f.readCode())!,ttlockLockId:f.input.ttlockLockId,next:f.input.next,now}),null);
+    }
+  });
+  await t.test("legacy code replaced during provider readback rolls back grant acknowledgement",async()=>{
+    const f=await seed();await db.accessGrant.update({where:{id:f.grant.id},data:{startsAt:start,endsAt:extension}});
+    const g=await f.readGrant(),legacy=staleProgrammedGuestCodeWindow({grant:g,code:(await f.readCode())!,ttlockLockId:f.input.ttlockLockId,next:f.input.next,now});assert.ok(legacy);
+    assertConfirmedLegacyCodeWindow({code:legacy,next:f.input.next,inventory:[{keyboardPwdId:f.input.keyboardPwdId,keyboardPwd:code,keyboardPwdType:3,startDate:+start,endDate:+extension,status:1}]});
+    await db.accessCode.update({where:{accessGrantId:f.grant.id},data:{accessCodeEnc:encryptAccessCode("1112223"),accessCodeHash:hashAccessCode("1112223")}});
+    await assert.rejects(persistConfirmedGuestPasscodeWindow(db,{...f.input,previous:f.input.next,legacyCodeWindow:legacy}),/LEGACY_CODE_STALE/);
+    assert.deepEqual(await f.readGrant(),g);assert.equal((await f.mobile(now)).status,"UNAVAILABLE");
   });
   assert.equal(await db.messageLog.count(),0);
 });

@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/guest-passcode-window-ack.db.test.ts | tee native-result.log
-          grep -Fx '# tests 18' native-result.log
-          grep -Fx '# pass 18' native-result.log
+          grep -Fx '# tests 25' native-result.log
+          grep -Fx '# pass 25' native-result.log
           grep -Fx '# fail 0' native-result.log
           grep -Fx '# skipped 0' native-result.log
