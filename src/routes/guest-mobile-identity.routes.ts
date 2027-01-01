@@ -5,7 +5,7 @@ import { deliverMobileAccessCredential } from "../guest-mobile/mobile-access-del
 import { TTLockMobileAccessProvider } from "../guest-mobile/ttlock-mobile-access-provider.js";
 import { Router, type RequestHandler } from "express";
 import { prisma } from "../lib/prisma.js";
-import { authorizeGuestMobileStay, exchangeGuestStayToken, readGuestMobileStay, resolveGuestMobilePinAIScope, resolveGuestMobileSession } from "../guest-mobile/guest-mobile-session.service.js";
+import { authorizeGuestMobileStay, exchangeGuestStayToken, guestDeviceContinuityClientEnabled, readGuestMobileStay, resolveGuestMobilePinAIScope, resolveGuestMobileSession } from "../guest-mobile/guest-mobile-session.service.js";
 import { GuestPinAIGateway, createGuestPinAIRuntimeRunner } from "../pin-ai/guest/guest-runtime-gateway.js";
 import { readGuestHistory } from "../pin-ai/guest/guest-history-reader.js";
 import { readPublishedIncidentUpdates } from "../pin-ai/host/host-incident.service.js";
@@ -47,7 +47,12 @@ guestMobileIdentityRouter.get(
         guestPersonId: session.guestPersonId,
         reservationNumber: String(req.params.reservationNumber ?? "").trim(),
       });
-      return res.json({ ok: true, access });
+      return res.json({ ok: true, access,
+        ...(guestDeviceContinuityClientEnabled() && session.guestAppActivation?.reservation.reservationNumber === String(req.params.reservationNumber ?? "").trim()
+          ? { deviceSessionExpiresAt: session.deviceSessionExpiresAt.toISOString(),
+              authorizationExpiresAt: session.expiresAt.toISOString() }
+          : {}),
+      });
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
       if (code === "GUEST_MOBILE_UNAUTHENTICATED" || code === "GUEST_MOBILE_INVALID_STAY_TOKEN") {
@@ -90,6 +95,7 @@ guestMobileIdentityRouter.post(
         ok: true,
         sessionToken: result.bearer,
         expiresAt: result.expiresAt.toISOString(),
+        authorizationExpiresAt: result.authorizationExpiresAt.toISOString(),
         stay: result.stay,
       });
     } catch (error) {
@@ -134,6 +140,10 @@ guestMobileIdentityRouter.get(
 
       return res.json({
         ok: true,
+        ...(guestDeviceContinuityClientEnabled() && session.guestAppActivation?.reservation.reservationNumber === stay.reservationNumber
+          ? { deviceSessionExpiresAt: session.deviceSessionExpiresAt.toISOString(),
+              authorizationExpiresAt: session.expiresAt.toISOString() }
+          : {}),
         stay: {
           ...stay,
           checkIn: stay.checkIn.toISOString(),

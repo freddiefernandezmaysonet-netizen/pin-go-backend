@@ -5,6 +5,13 @@ import { guestAppVerificationChannel } from "./guest-app-verification-channel.po
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+// Turn on client retention metadata only after all reservation writers are
+// running the reconciliation code and the previous API deployment is drained.
+// Default preserves the existing client expiry contract during staged rollout.
+export function guestDeviceContinuityClientEnabled() {
+  return process.env.GUEST_DEVICE_SESSION_CONTINUITY_CLIENT_ENABLED === "true";
+}
+
 function normalizeToken(value: unknown) {
   const token = String(value ?? "").trim();
   if (!/^[A-Za-z0-9_-]{16,200}$/.test(token)) {
@@ -118,7 +125,12 @@ export async function exchangeGuestStayToken(
     }
 
     const bearer = makeBearer();
-    const expiresAt = new Date(Math.min(now.getTime() + SESSION_TTL_MS, +reservation.checkOut, +reservation.guestTokenExpiresAt!));
+    // Distinguish the device's absolute credential lifetime from the server's
+    // effective stay-authorized session expiry. The existing client may discard
+    // credentials on its local expiresAt; continuous approved extensions must
+    // not require relinking. The persisted expiry still ends at checkout.
+    const deviceExpiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+    const expiresAt = new Date(Math.min(+deviceExpiresAt, +reservation.checkOut, +reservation.guestTokenExpiresAt!));
 
     const session = await tx.guestDeviceSession.create({
       data: {
@@ -127,7 +139,7 @@ export async function exchangeGuestStayToken(
         tokenHash: hashToken(bearer),
         deviceLabel: String(input.deviceLabel ?? "").trim().slice(0, 120) || null,
         platform: String(input.platform ?? "").trim().toLowerCase().slice(0, 32) || null,
-        expiresAt,
+        expiresAt, createdAt: now,
       },
       select: { id: true },
     });
@@ -135,12 +147,65 @@ export async function exchangeGuestStayToken(
     return {
       bearer,
       sessionId: session.id,
-      expiresAt,
+      expiresAt: guestDeviceContinuityClientEnabled() ? deviceExpiresAt : expiresAt,
+      authorizationExpiresAt: expiresAt,
       guestPersonId,
       stay: {
         reservationNumber: reservation.reservationNumber,
       },
     };
+  });
+}
+
+/** Move only an existing live, verified device session's server-side checkout
+ * limit after an authoritative reservation date change. Never revive an
+ * expired/revoked session, rotate a bearer, or exceed its original 30-day cap.
+ * Serializes with activation and rechecks the current reservation snapshot.
+ */
+export async function reconcileGuestDeviceSessionCheckout(prisma: PrismaClient, input: {
+  reservationId: string; previousCheckout: Date; nextCheckout: Date; now?: Date;
+}) {
+  const now = input.now ?? new Date();
+  const { reservationId, previousCheckout, nextCheckout } = input;
+  if (+previousCheckout === +nextCheckout) return 0;
+  return prisma.$transaction(async tx => {
+    await lockAppStay(tx, reservationId);
+    const rows = await tx.$queryRaw<Array<{id:string}>>`SELECT id FROM "Reservation" WHERE id = ${reservationId} FOR UPDATE`;
+    if (!rows.length) return 0;
+    const stay = await tx.reservation.findUnique({ where: { id: reservationId },
+      select: { status: true, cancelledAt: true, checkOut: true, lastReconciledCheckOut: true,
+        guestToken: true, guestTokenExpiresAt: true, property: { select: { status: true } },
+        guestStayLink: { select: { guestPersonId: true, revokedAt: true } } } });
+    if (!stay || stay.status !== "ACTIVE" || stay.cancelledAt || stay.property.status !== "ACTIVE" ||
+        +stay.checkOut !== +nextCheckout || !stay.lastReconciledCheckOut || +stay.lastReconciledCheckOut !== +previousCheckout ||
+        !stay.guestToken || !stay.guestTokenExpiresAt || stay.guestTokenExpiresAt <= now ||
+        !stay.guestStayLink || stay.guestStayLink.revokedAt) return 0;
+    // A closed or already expired prior window cannot be reopened via renewal.
+    if (nextCheckout > previousCheckout && previousCheckout <= now) return 0;
+    const proof = {
+      reservationId, guestTokenHash: activationHash(stay.guestToken), revokedAt: null,
+      verifiedAt: { not: null }, deliveredAt: { not: null }, consumedAt: { not: null },
+    };
+    const sessions = await tx.guestDeviceSession.findMany({
+      where: { guestPersonId: stay.guestStayLink.guestPersonId, revokedAt: null,
+        expiresAt: { gt: now }, guestAppActivation: { is: proof } },
+      select: { id: true, expiresAt: true, createdAt: true },
+    });
+    let updated = 0;
+    for (const session of sessions) {
+      const deadline = new Date(Math.min(+nextCheckout, +stay.guestTokenExpiresAt, +session.createdAt + SESSION_TTL_MS));
+      if (+deadline === +session.expiresAt) continue;
+      // Extend only a session demonstrably capped by the prior checkout.
+      // A shorter independent expiry is never relaxed.
+      if (deadline > session.expiresAt && +session.expiresAt !== +previousCheckout) continue;
+      const result = await tx.guestDeviceSession.updateMany({
+        where: { id: session.id, guestPersonId: stay.guestStayLink.guestPersonId, revokedAt: null,
+          expiresAt: session.expiresAt, guestAppActivation: { is: proof } },
+        data: { expiresAt: deadline },
+      });
+      updated += result.count;
+    }
+    return updated;
   });
 }
 
@@ -156,10 +221,11 @@ export async function resolveGuestMobileSession(
       id: true,
       guestPersonId: true,
       expiresAt: true,
+      createdAt: true,
       revokedAt: true,
       guestAppActivation: { select: {
         revokedAt: true, guestTokenHash: true,
-        reservation: { select: { id: true, guestToken: true } },
+        reservation: { select: { id: true, guestToken: true, reservationNumber: true } },
       } },
     },
   });
@@ -179,7 +245,7 @@ export async function resolveGuestMobileSession(
     throw Error("GUEST_MOBILE_UNAUTHENTICATED");
   }
 
-  return session;
+  return { ...session, deviceSessionExpiresAt: new Date(+session.createdAt + SESSION_TTL_MS) };
 }
 
 export async function authorizeGuestMobileStay(

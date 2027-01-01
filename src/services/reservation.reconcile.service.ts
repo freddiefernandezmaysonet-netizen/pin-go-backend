@@ -1,3 +1,4 @@
+import { reconcileGuestDeviceSessionCheckout } from "../guest-mobile/guest-mobile-session.service";
 import { reconcilePropertyCleanerAccess } from "./cleaner-access-property-reconcile.service";
 import { readCleanerAccessWindow } from "./cleaner-access-window.service";
 import {
@@ -177,6 +178,13 @@ const reservationDatesChanged =
   !!prevOut &&
   (prevIn.getTime() !== desiredStart.getTime() ||
     prevOut.getTime() !== desiredEnd.getTime());
+
+  if (reservationDatesChanged && prevOut && +prevOut !== +desiredEnd) {
+    // Session continuity is independent of programming a physical PIN. The
+    // existing RELEASED/access-code checks remain authoritative.
+    await reconcileGuestDeviceSessionCheckout(prisma, { reservationId: reservation.id,
+      previousCheckout: prevOut, nextCheckout: desiredEnd });
+  }
 
   const reconcileCleanerWindow = reservation.property.cleaningNfcEnabled &&
     !isHistoricalDemoWithoutCleanerAccess({

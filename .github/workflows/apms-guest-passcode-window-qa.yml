@@ -20,6 +20,17 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U pingo_lab -d pingo_ota_revision"
           --health-interval 5s --health-timeout 5s --health-retries 12
+      postgres-sessions:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pingo_lab
+          POSTGRES_PASSWORD: pingo_lab_only
+          POSTGRES_DB: pingo_ota_revision
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U pingo_lab -d pingo_ota_revision"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       DATABASE_URL: postgresql://pingo_lab:pingo_lab_only@127.0.0.1:5432/pingo_ota_revision
       NODE_ENV: test
@@ -40,7 +51,7 @@ jobs:
       - run: npx --no-install prisma migrate deploy --schema ./prisma
       - name: Strict focused compile with application import resolution
         run: |
-          npx --no-install tsc --noEmit --skipLibCheck --module ESNext --moduleResolution Bundler --target ES2022 --esModuleInterop --strict src/services/reservation-guest-access-window.ts src/services/reservation.reconcile.service.ts tests/qa/guest-passcode-window-ack.db.test.ts
+          npx --no-install tsc --noEmit --skipLibCheck --module ESNext --moduleResolution Bundler --target ES2022 --esModuleInterop --strict src/services/reservation-guest-access-window.ts src/services/reservation.reconcile.service.ts tests/qa/guest-passcode-window-ack.db.test.ts src/guest-mobile/guest-mobile-session.service.ts tests/qa/guest-session-continuity.db.test.ts
       - name: Unchanged access, cleaning, booking and invitation regressions with network disabled
         shell: bash
         run: |
@@ -85,3 +96,16 @@ jobs:
           grep -Fx '# pass 25' native-result.log
           grep -Fx '# fail 0' native-result.log
           grep -Fx '# skipped 0' native-result.log
+      - name: Native PostgreSQL Guest session continuity in separate disposable database
+        shell: bash
+        env:
+          DATABASE_URL: postgresql://pingo_lab:pingo_lab_only@127.0.0.1:5433/pingo_ota_revision
+        run: |
+          set -euo pipefail
+          node -e 'const u=new URL(process.env.DATABASE_URL); if(u.hostname!=="127.0.0.1" || u.port!=="5433" || u.pathname!=="/pingo_ota_revision") process.exit(1);'
+          npx --no-install prisma migrate deploy --schema ./prisma
+          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/guest-session-continuity.db.test.ts | tee session-result.log
+          grep -Fx '# tests 16' session-result.log
+          grep -Fx '# pass 16' session-result.log
+          grep -Fx '# fail 0' session-result.log
+          grep -Fx '# skipped 0' session-result.log
