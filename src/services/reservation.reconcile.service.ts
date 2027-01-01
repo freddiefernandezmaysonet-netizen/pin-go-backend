@@ -1,3 +1,4 @@
+import { reconcileGuestDeviceSessionCheckout } from "../guest-mobile/guest-mobile-session.service";
 import { reconcilePropertyCleanerAccess } from "./cleaner-access-property-reconcile.service";
 import { readCleanerAccessWindow } from "./cleaner-access-window.service";
 import {
@@ -19,7 +20,7 @@ import {
   dispatchPendingCleaningConfirmationForReservation,
 } from "./cleaning-confirmation-dispatch.service";
 import { selectNextStaffForProperty } from "./staff-selection.service";
-import { guestAccessWindow, guestAccessNeedsSync, synchronizeGuestAccessWindow } from "./reservation-guest-access-window";
+import { guestAccessWindow, guestAccessNeedsSync, synchronizeGuestAccessWindow, assertConfirmedPasscodeChange, persistConfirmedGuestPasscodeWindow } from "./reservation-guest-access-window";
 import { isHistoricalDemoWithoutCleanerAccess, planCleaningWindow } from "./reservation-cleaning-window";
 
 type ChangePlan = {
@@ -36,7 +37,7 @@ export async function reconcileReservation(reservationId: string) {
   const reservation = await prisma.reservation.findUnique({
     where: { id: reservationId },
     include: {
-      accessGrants: true,
+      accessGrants: { include: { secureAccessCode: { select: { id: true, accessCodeHash: true } } } },
       NfcAssignment: { include: { NfcCard: true } },
       property: { include: { locks: true } },
     },
@@ -177,6 +178,13 @@ const reservationDatesChanged =
   !!prevOut &&
   (prevIn.getTime() !== desiredStart.getTime() ||
     prevOut.getTime() !== desiredEnd.getTime());
+
+  if (reservationDatesChanged && prevOut && +prevOut !== +desiredEnd) {
+    // Session continuity is independent of programming a physical PIN. The
+    // existing RELEASED/access-code checks remain authoritative.
+    await reconcileGuestDeviceSessionCheckout(prisma, { reservationId: reservation.id,
+      previousCheckout: prevOut, nextCheckout: desiredEnd });
+  }
 
   const reconcileCleanerWindow = reservation.property.cleaningNfcEnabled &&
     !isHistoricalDemoWithoutCleanerAccess({
@@ -335,21 +343,37 @@ const needsPasscodeSync = g.method === "PASSCODE_TIMEBOUND" &&
 await synchronizeGuestAccessWindow({
   next: guestAccessWindow(g, reservation),
   errorPrefix: "PASSCODE_RESYNC_FAILED",
-  persist: (data) => prisma.accessGrant.update({ where: { id: g.id }, data }),
+  persist: async (data) => {
+    if (needsPasscodeSync && (g.status === AccessStatus.ACTIVE || g.status === AccessStatus.PENDING) && data.startsAt && data.endsAt) {
+      if (!g.ttlockKeyboardPwdId || !passcodeTtlockLockId) throw new Error("PASSCODE_RESYNC_TARGET_MISSING");
+      return persistConfirmedGuestPasscodeWindow(prisma, {
+        reservationId: reservation.id, accessGrantId: g.id, lockId: g.lockId,
+        ttlockLockId: passcodeTtlockLockId, keyboardPwdId: g.ttlockKeyboardPwdId,
+        grantStatus: g.status, previous: { startsAt: g.startsAt, endsAt: g.endsAt },
+        previousCode: g.secureAccessCode,
+        next: { startsAt: data.startsAt, endsAt: data.endsAt }, now: new Date(),
+      });
+    }
+    return prisma.accessGrant.update({ where: { id: g.id }, data });
+  },
   synchronize: needsPasscodeSync ? async () => {
     if (!g.ttlockKeyboardPwdId || !passcodeTtlockLockId) {
       throw new Error("PASSCODE_RESYNC_TARGET_MISSING");
+    }
+    if ((g.status === AccessStatus.ACTIVE || g.status === AccessStatus.PENDING) && desiredEnd <= desiredStart) {
+      throw new Error("PASSCODE_RESYNC_ACK_INVALID_WINDOW");
     }
    const { ttlockChangePasscode } = await import(
   "../ttlock/ttlock.passcode"
 );
 
-await ttlockChangePasscode({
+const response = await ttlockChangePasscode({
   lockId: passcodeTtlockLockId,
   keyboardPwdId: Number(g.ttlockKeyboardPwdId),
   startDate: desiredStart.getTime(),
   endDate: desiredEnd.getTime(),
 });
+if (g.status === AccessStatus.ACTIVE || g.status === AccessStatus.PENDING) assertConfirmedPasscodeChange(response);
   } : undefined,
 });
     }

@@ -1,0 +1,111 @@
+name: APMS QA Guest passcode window acknowledgement
+on:
+  pull_request:
+    branches: [review/apms-guest-invitation-worker-qa-20261231, review/apms-guest-invitation-api-qa-20261231]
+permissions:
+  contents: read
+jobs:
+  guest-passcode-window-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pingo_lab
+          POSTGRES_PASSWORD: pingo_lab_only
+          POSTGRES_DB: pingo_ota_revision
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pingo_lab -d pingo_ota_revision"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      postgres-sessions:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pingo_lab
+          POSTGRES_PASSWORD: pingo_lab_only
+          POSTGRES_DB: pingo_ota_revision
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U pingo_lab -d pingo_ota_revision"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://pingo_lab:pingo_lab_only@127.0.0.1:5432/pingo_ota_revision
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require disposable database and full migration set
+        run: |
+          node -e 'const u=new URL(process.env.DATABASE_URL); if(u.hostname!=="127.0.0.1" || u.pathname!=="/pingo_ota_revision") process.exit(1);'
+          test "$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 110
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install prisma generate --schema ./prisma
+      - run: npx --no-install prisma migrate deploy --schema ./prisma
+      - name: Strict focused compile with application import resolution
+        run: |
+          npx --no-install tsc --noEmit --skipLibCheck --module ESNext --moduleResolution Bundler --target ES2022 --esModuleInterop --strict src/services/reservation-guest-access-window.ts src/services/reservation.reconcile.service.ts tests/qa/guest-passcode-window-ack.db.test.ts src/guest-mobile/guest-mobile-session.service.ts tests/qa/guest-session-continuity.db.test.ts
+      - name: Unchanged access, cleaning, booking and invitation regressions with network disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          guard="$(mktemp --suffix=.cjs)"
+          cat > "$guard" <<'JS'
+          for(const name of ["node:http","node:https","node:net","node:tls"]){
+            const m=require(name);
+            for(const key of ["request","get","connect","createConnection"]){
+              if(typeof m[key]==="function")m[key]=()=>{throw Error("NETWORK_FORBIDDEN_PASSCODE_QA");};
+            }
+          }
+          globalThis.fetch=()=>{throw Error("NETWORK_FORBIDDEN_PASSCODE_QA");};
+          JS
+          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test NODE_OPTIONS="--require=$guard" node --import tsx --test --test-concurrency=1 --test-reporter=tap \
+            src/services/reservation-guest-access-window.test.ts \
+            src/services/reservation-reconcile-cancellation.contract.test.ts \
+            src/services/reservation-reconcile-cleaner-reconfirmation.contract.test.ts \
+            src/guest-mobile/guest-mobile-access-code.service.test.ts \
+            src/services/manual-reservation-date-change.behavior.test.ts \
+            src/services/manual-reservation-date-change.contract.test.ts \
+            src/routes/dashboard.manual-reservation-date-change.route.test.ts \
+            src/services/guest-reservation-modification-apply.service.test.ts \
+            src/channex-messaging/airbnb-access.test.ts \
+            src/channex-messaging/ota-operational-guest.service.test.ts \
+            src/channex-messaging/ota-operational-scan.service.test.ts \
+            src/channex-messaging/ota-operational-attention.service.test.ts \
+            tests/qa/guest-invitation-airbnb.synthetic.test.ts \
+            tests/qa/guest-invitation-ota.synthetic.test.ts \
+            tests/qa/guest-invitation-scan.synthetic.test.ts \
+            tests/qa/guest-invitation-warning.synthetic.test.ts | tee synthetic-result.log
+          grep -Fx '# tests 214' synthetic-result.log
+          grep -Fx '# pass 214' synthetic-result.log
+          grep -Fx '# fail 0' synthetic-result.log
+          grep -Fx '# skipped 0' synthetic-result.log
+      - name: Native PostgreSQL code binding, race, rollback and disclosure boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/guest-passcode-window-ack.db.test.ts | tee native-result.log
+          grep -Fx '# tests 25' native-result.log
+          grep -Fx '# pass 25' native-result.log
+          grep -Fx '# fail 0' native-result.log
+          grep -Fx '# skipped 0' native-result.log
+      - name: Native PostgreSQL Guest session continuity in separate disposable database
+        shell: bash
+        env:
+          DATABASE_URL: postgresql://pingo_lab:pingo_lab_only@127.0.0.1:5433/pingo_ota_revision
+        run: |
+          set -euo pipefail
+          node -e 'const u=new URL(process.env.DATABASE_URL); if(u.hostname!=="127.0.0.1" || u.port!=="5433" || u.pathname!=="/pingo_ota_revision") process.exit(1);'
+          npx --no-install prisma migrate deploy --schema ./prisma
+          env -i PATH="$PATH" HOME=/tmp NODE_ENV=test DATABASE_URL="$DATABASE_URL" node --import tsx --test --test-reporter=tap tests/qa/guest-session-continuity.db.test.ts | tee session-result.log
+          grep -Fx '# tests 16' session-result.log
+          grep -Fx '# pass 16' session-result.log
+          grep -Fx '# fail 0' session-result.log
+          grep -Fx '# skipped 0' session-result.log
