@@ -310,6 +310,13 @@ export async function changeManualReservationDatesByHost(input: {
     throw new ManualReservationDateChangeError("MANUAL_STRIPE_PAYMENT_DATE_CHANGE_REQUIRED",
       "The price changed. The original reservation and payment remain unchanged.",409);
   const requestedAt = dependencies.now();
+  // Normal reservation links expire 48h after checkout. Move only a live link
+  // still bound to that exact old checkout policy; do not restore an expired
+  // link or extend a shorter/independently managed deadline.
+  const previousLinkDeadline = prepared.reservation.guestTokenExpiresAt;
+  const movesLegacyLinkDeadline = !prepared.paidViaStripe && previousLinkDeadline &&
+    previousLinkDeadline > requestedAt &&
+    +previousLinkDeadline === +prepared.reservation.checkOut + 48 * 60 * 60 * 1000;
   const previous = { checkIn: prepared.reservation.checkIn, checkOut: prepared.reservation.checkOut, status: "ACTIVE" as const };
   const pricingBreakdown = JSON.parse(JSON.stringify({
     ...(prepared.paidViaStripe ? prepared.pricing : {}),
@@ -362,6 +369,8 @@ export async function changeManualReservationDatesByHost(input: {
           lastReconciledCheckOut:prepared.reservation.lastReconciledCheckOut??prepared.reservation.checkOut,
           lastHardwareSyncAt:null,
           // Same expiry rule as the existing guest-reservation modification.
+          guestTokenExpiresAt:new Date(prepared.proposedCheckOut.getTime()+48*60*60*1000),
+        } : movesLegacyLinkDeadline ? {
           guestTokenExpiresAt:new Date(prepared.proposedCheckOut.getTime()+48*60*60*1000),
         } : {}),
       },
